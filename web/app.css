@@ -73,7 +73,7 @@ button{font-family:inherit}
 .toolbar .right{margin-left:auto;display:flex;gap:8px;align-items:center;flex:0 0 auto}
 .field,select.field{height:30px;border-radius:7px;border:1px solid var(--border-dim);background:var(--field);color:var(--text);padding:0 10px;font-size:12.5px;outline:none}
 .field:focus{border-color:var(--accent)}
-select.field{padding-right:6px}
+select.field{padding-right:6px;max-width:170px}
 .flabel{color:var(--muted);font-size:11px;letter-spacing:.05em}
 
 /* ----- рабочая область ----- */

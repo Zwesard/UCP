@@ -492,3 +492,29 @@ func TestJobsDemo(t *testing.T) {
 		t.Error("должна быть создана резервная копия драйвера")
 	}
 }
+
+func TestShouldQuit(t *testing.T) {
+	now := time.Now()
+	st := now.Add(-time.Hour)
+	cases := []struct {
+		name    string
+		clients int
+		ping    time.Time
+		busy    bool
+		want    bool
+	}{
+		{"окно открыто (поток событий), пульса давно нет — не выходим", 1, now.Add(-10 * time.Minute), false, false},
+		{"окно закрыто, пульс свежий — ждём", 0, now.Add(-5 * time.Second), false, false},
+		{"окно закрыто, пульса нет 30 с — выходим", 0, now.Add(-30 * time.Second), false, true},
+		{"окно закрыто, но идёт установка — не выходим", 0, now.Add(-time.Hour), true, false},
+		{"окно так и не открылось (> 120 с) — выходим", 0, time.Time{}, false, true},
+	}
+	for _, c := range cases {
+		if got := shouldQuit(now, c.clients, c.ping, st, c.busy); got != c.want {
+			t.Errorf("%s: получено %v", c.name, got)
+		}
+	}
+	if shouldQuit(now, 0, time.Time{}, now.Add(-30*time.Second), false) {
+		t.Error("в первые 2 минуты без окна выходить рано")
+	}
+}

@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-var Version = "1.5.0"
+var Version = "1.5.1"
 
 const AppName = "Update Checker"
 
@@ -77,6 +77,12 @@ func (a *App) subscribe() chan Event {
 	a.clients[ch] = struct{}{}
 	a.cmu.Unlock()
 	return ch
+}
+
+func (a *App) clientCount() int {
+	a.cmu.Lock()
+	defer a.cmu.Unlock()
+	return len(a.clients)
 }
 
 func (a *App) unsubscribe(ch chan Event) {

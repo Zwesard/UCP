@@ -107,7 +107,7 @@ func main() {
 	}
 	time.AfterFunc(600*time.Millisecond, func() { _ = app.startScanPrograms() }) // проверка при каждом запуске
 
-	// Окно закрыто (нет пульса от страницы) — выходим, когда нет активных операций.
+	// Окно закрыто (нет потока событий и пульса) — выходим, когда нет активных операций.
 	tick := time.NewTicker(2 * time.Second)
 	defer tick.Stop()
 loop:
@@ -116,12 +116,11 @@ loop:
 		case <-srv.quit:
 			break loop
 		case <-tick.C:
-			last := time.Unix(0, srv.lastPing.Load())
-			limit := 25 * time.Second
-			if srv.lastPing.Load() == 0 {
-				last, limit = srv.started, 120*time.Second // окно так и не открылось
+			var lp time.Time
+			if n := srv.lastPing.Load(); n != 0 {
+				lp = time.Unix(0, n)
 			}
-			if time.Since(last) > limit && !app.busy() {
+			if shouldQuit(time.Now(), app.clientCount(), lp, srv.started, app.busy()) {
 				break loop
 			}
 		}
@@ -129,4 +128,16 @@ loop:
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	_ = httpSrv.Shutdown(ctx)
+}
+
+// shouldQuit: пора ли завершать программу. Окно считается открытым, пока есть поток событий (он не засыпает,
+// даже когда Edge «усыпляет» таймеры свёрнутого окна) или недавний пульс. Во время операций не выходим.
+func shouldQuit(now time.Time, clients int, lastPing, started time.Time, busy bool) bool {
+	if busy || clients > 0 {
+		return false
+	}
+	if lastPing.IsZero() { // окно так и не открылось
+		return now.Sub(started) > 120*time.Second
+	}
+	return now.Sub(lastPing) > 20*time.Second
 }

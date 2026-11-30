@@ -62,7 +62,7 @@ jobs:
           (Get-FileHash $exe -Algorithm SHA256).Hash.ToLower() + "  " + $exe | Out-File -Encoding ascii "$exe.sha256.txt"
           Get-Item $exe | Format-List Name, Length
 
-      - name: UI smoke test (built exe + real Edge)
+      - name: End-to-end launch test (built exe + real Edge app window)
         continue-on-error: true
         shell: pwsh
         run: |
@@ -71,29 +71,38 @@ jobs:
           try {
             $v = "${{ steps.ver.outputs.version }}"
             $exe = (Resolve-Path "UpdateChecker-Portable-v$v.exe").Path
-            $data = Join-Path $env:RUNNER_TEMP "ucdata"; New-Item -ItemType Directory -Force $data | Out-Null
-            $p = Start-Process -FilePath $exe -ArgumentList "--demo","--no-window","--no-elevate","--port","18777","--data",$data -PassThru
-            $html = $null
-            for ($i = 0; $i -lt 20 -and -not $html; $i++) {
+            $txt = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($exe))
+            $out += "manifest requireAdministrator embedded: $($txt.Contains('requireAdministrator'))"
+            $data = Join-Path $env:RUNNER_TEMP "ucdata2"; New-Item -ItemType Directory -Force $data | Out-Null
+            $port = 18778
+            $p = Start-Process -FilePath $exe -ArgumentList "--no-elevate","--port","$port","--data",$data -PassThru
+            $token = $null
+            for ($i = 0; $i -lt 20 -and -not $token; $i++) {
               Start-Sleep 1
-              try { $html = (Invoke-WebRequest http://127.0.0.1:18777/ -UseBasicParsing -TimeoutSec 3).Content } catch { }
+              try { $h = (Invoke-WebRequest "http://127.0.0.1:$port/" -UseBasicParsing -TimeoutSec 3).Content; if ($h -match 'name="token" content="([0-9a-f]+)"') { $token = $Matches[1] } } catch { }
             }
-            $out += "exe: $exe"
-            $out += "process exited: $($p.HasExited) $(if ($p.HasExited) { 'code=' + $p.ExitCode })"
-            $out += "data dir: $((Get-ChildItem $data -Force | ForEach-Object Name) -join ', ')"
-            if (Test-Path "$data\uc-crash.log") { $out += "CRASH LOG: $(Get-Content "$data\uc-crash.log" -Raw)" }
-            if ($html) {
-              $out += "index: $($html.Length) bytes; version in page: $($html.Contains("v$v")); token substituted: $(-not $html.Contains('__TOKEN__'))"
-              $edge = "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe"
-              $out += "edge exists: $(Test-Path $edge)"
-              $ep = Start-Process $edge -ArgumentList "--headless","--disable-gpu","--no-first-run","--user-data-dir=$env:RUNNER_TEMP\edge","--virtual-time-budget=15000","--dump-dom","http://127.0.0.1:18777/" -PassThru -RedirectStandardOutput dom.html -RedirectStandardError edge-err.txt
-              if (-not $ep.WaitForExit(90000)) { $ep.Kill(); $out += "edge: killed after timeout" }
-              $dom = if (Test-Path dom.html) { Get-Content dom.html -Raw -Encoding utf8 } else { "" }
-              $out += "DOM length: $($dom.Length)"
-              foreach ($needle in @("ПРОГРАММЫ","ДРАЙВЕРА","ИСТОРИЯ И ОТКАТ","Mozilla Firefox","ЕСТЬ ОБНОВЛЕНИЕ","СТАТУС:")) { $out += "DOM contains '$needle': $($dom.Contains($needle))" }
-              if (Test-Path edge-err.txt) { $e = Get-Content edge-err.txt -Raw; if ($e) { $out += "edge stderr: " + $e.Substring(0, [Math]::Min(400, $e.Length)) } }
-            } else { $out += "сервер не ответил за 20 с" }
+            $out += "server up: $([bool]$token); process alive: $(-not $p.HasExited)"
+            $state = $null
+            for ($i = 0; $i -lt 70; $i++) {
+              Start-Sleep 3
+              try { $state = Invoke-RestMethod "http://127.0.0.1:$port/api/state" -Headers @{ "X-Token" = $token } -TimeoutSec 8 } catch { continue }
+              if ($state.pings -gt 0 -and -not $state.task -and $state.programs.Count -gt 0) { break }
+            }
+            if ($state) {
+              $out += "page pings=$($state.pings) sse clients=$($state.clients) admin=$($state.admin) task=$($state.task.title)"
+              $out += "status: $($state.status.text)"
+              $out += "programs=$($state.programs.Count) updates=$(@($state.programs | Where-Object updatable).Count) | drivers=$($state.drivers.Count) wu_ok=$($state.wu_ok)"
+              $out += "first updates: $((@($state.programs | Where-Object updatable | Select-Object -First 3) | ForEach-Object { $_.name + ' ' + $_.version + '->' + $_.available }) -join '; ')"
+            } else { $out += "state: нет ответа" }
+            $app = @(Get-CimInstance Win32_Process -Filter "Name='msedge.exe'" | Where-Object { $_.CommandLine -like "*--app=http://127.0.0.1:$port*" })
+            $out += "Edge app windows launched by the exe: $($app.Count)"
+            # закрываем окно -> программа должна завершиться сама
+            Get-CimInstance Win32_Process -Filter "Name='msedge.exe'" | Where-Object { $_.CommandLine -like '*UpdateChecker-profile*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+            $t0 = Get-Date
+            while (-not $p.HasExited -and ((Get-Date) - $t0).TotalSeconds -lt 70) { Start-Sleep 2 }
+            $out += "after closing the window the program exited by itself: $($p.HasExited) ($([int]((Get-Date) - $t0).TotalSeconds) s)"
             if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
+            if (Test-Path "$data\uc-crash.log") { $out += "CRASH LOG: $(Get-Content "$data\uc-crash.log" -Raw)" }
           } catch { $out += "EXCEPTION: $_" }
           $out | Tee-Object -FilePath ui.txt
 

@@ -220,21 +220,21 @@ const ADVICE = {
 const ADVICE_DEFAULT = 'Обновляйте, если у устройства есть проблема или в обновлении исправлена нужная ошибка; иначе можно подождать.';
 
 /* ------------------------------------------------------------ панель кнопок */
-const B = (act, text, o = {}) => `<button class="neo ${o.primary ? 'primary' : ''}" data-act="${act}" ${o.free ? 'data-free="1"' : ''}>${text}</button>`;
+const B = (act, text, o = {}) => `<button class="neo ${o.primary ? 'primary' : ''}" data-act="${act}" ${o.free ? 'data-free="1"' : ''} ${o.title ? `title="${o.title}"` : ''}>${text}</button>`;
 function renderToolbar() {
   const u = U[tab];
-  const search = `<input class="field" id="f-q" style="width:170px" placeholder="🔎  Поиск…" title="Поиск (Ctrl+F)" value="${esc(u.q)}">`;
-  const sel = (id, label, val, opts) => `<span class="flabel">${label}</span><select class="field" id="${id}">${opts.map(o => `<option value="${o[0]}" ${o[0] === val ? 'selected' : ''}>${o[1]}</option>`).join('')}</select>`;
+  const search = `<input class="field" id="f-q" style="width:150px" placeholder="🔎  Поиск…" title="Поиск (Ctrl+F)" value="${esc(u.q)}">`;
+  const sel = (id, label, val, opts) => `<select class="field" id="${id}" title="${label}">${opts.map(o => `<option value="${o[0]}" ${o[0] === val ? 'selected' : ''}>${o[1]}</option>`).join('')}</select>`;
   let l = '', r = search;
   if (tab === 'programs') {
-    l = B('scan', '🔍&nbsp; ПРОВЕРИТЬ', { primary: 1 }) + B('upd', '⬆&nbsp; ОБНОВИТЬ ОТМЕЧЕННЫЕ') + B('all', '⬆⬆&nbsp; ОБНОВИТЬ ВСЕ') + '<span class="sep"></span>' + B('rb', '↩&nbsp; ОТКАТ…') + B('pin', '📌&nbsp; ЗАКРЕПИТЬ ВЕРСИЮ');
-    r += sel('f-view', 'ПОКАЗАТЬ', u.view, [['all', 'Все'], ['update', 'Только с обновлениями'], ['ok', 'Актуальные'], ['pinned', 'Закреплённые'], ['unknown', 'Нет в базах']]) +
-      sel('f-src', 'ИСТОЧНИК', u.src, [['all', 'Все'], ['winget', 'winget'], ['msstore', 'Microsoft Store'], ['choco', 'Chocolatey'], ['scoop', 'Scoop']]);
+    l = B('scan', '🔍&nbsp; ПРОВЕРИТЬ', { primary: 1 }) + B('upd', '⬆&nbsp; ОБНОВИТЬ ОТМЕЧЕННЫЕ') + B('all', '⬆⬆&nbsp; ОБНОВИТЬ ВСЕ') + '<span class="sep"></span>' + B('rb', '↩&nbsp; ОТКАТ…') + B('pin', '📌&nbsp; ЗАКРЕПИТЬ', { title: 'Закрепить версию: программа не будет обновляться' });
+    r += sel('f-view', 'ПОКАЗАТЬ', u.view, [['all', 'Все записи'], ['update', 'Только с обновлениями'], ['ok', 'Актуальные'], ['pinned', 'Закреплённые'], ['unknown', 'Нет в базах']]) +
+      sel('f-src', 'ИСТОЧНИК', u.src, [['all', 'Все источники'], ['winget', 'winget'], ['msstore', 'Microsoft Store'], ['choco', 'Chocolatey'], ['scoop', 'Scoop']]);
   } else if (tab === 'drivers') {
     l = B('scan', '🔍&nbsp; ПРОВЕРИТЬ ДРАЙВЕРЫ', { primary: 1 }) + B('upd', '⬆&nbsp; ОБНОВИТЬ ОТМЕЧЕННЫЕ') + B('rec', '⬆⬆&nbsp; ОБНОВИТЬ РЕКОМЕНДУЕМЫЕ') + '<span class="sep"></span>' +
       B('rb', '↩&nbsp; ОТКАТ…') + B('pin', '📌&nbsp; НЕ ОБНОВЛЯТЬ') + '<span class="sep"></span>' + B('web', '🌐&nbsp; САЙТ ПРОИЗВОДИТЕЛЯ', { free: 1 }) +
       B('bak', '💾&nbsp; КОПИЯ ДРАЙВЕРОВ') + B('safety', '🛡&nbsp; БЕЗОПАСНОСТЬ', { free: 1 });
-    r += sel('f-view', 'ПОКАЗАТЬ', u.view, [['all', 'Все'], ['update', 'Только с обновлениями'], ['pinned', 'Не обновлять'], ['high', 'Критичные (красные)']]);
+    r += sel('f-view', 'ПОКАЗАТЬ', u.view, [['all', 'Все записи'], ['update', 'Только с обновлениями'], ['pinned', 'Не обновлять'], ['high', 'Критичные (красные)']]);
   } else {
     l = B('hrb', '↩&nbsp; ОТКАТИТЬ ВЫБРАННОЕ', { primary: 1 }) + B('hlog', '📄&nbsp; ПОКАЗАТЬ ЛОГ', { free: 1 }) + '<span class="sep"></span>' + B('hclear', '🗑&nbsp; ОЧИСТИТЬ ИСТОРИЮ');
   }

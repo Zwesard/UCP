@@ -22,6 +22,7 @@ type Server struct {
 	token    string
 	port     int
 	lastPing atomic.Int64
+	pings    atomic.Int64
 	started  time.Time
 	quit     chan struct{}
 	mux      *http.ServeMux
@@ -91,10 +92,15 @@ func (s *Server) routes() {
 	m.HandleFunc("GET /app.js", s.static("web/app.js", "application/javascript; charset=utf-8"))
 	m.HandleFunc("GET /favicon.svg", s.static("web/favicon.svg", "image/svg+xml"))
 	g := s.guard
-	m.HandleFunc("GET /api/state", g(func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, s.app.snapshot()) }))
+	m.HandleFunc("GET /api/state", g(func(w http.ResponseWriter, r *http.Request) {
+		st := s.app.snapshot()
+		st["pings"], st["clients"] = s.pings.Load(), s.app.clientCount() // для диагностики связи окна с программой
+		writeJSON(w, 200, st)
+	}))
 	m.HandleFunc("GET /api/events", g(s.events))
 	m.HandleFunc("POST /api/ping", g(func(w http.ResponseWriter, r *http.Request) {
 		s.lastPing.Store(time.Now().UnixNano())
+		s.pings.Add(1)
 		okJSON(w, nil)
 	}))
 	m.HandleFunc("POST /api/scan/programs", g(s.run(func(r *http.Request) error { return s.app.startScanPrograms() })))
