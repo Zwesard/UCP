@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Update Checker __VERSION__</title>
+<meta name="token" content="__TOKEN__">
+<meta name="version" content="__VERSION__">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<div id="app">
+
+  <header class="hero glass glow">
+    <div class="hero-left">
+      <div class="brand">U P D A T E &nbsp; C H E C K E R</div>
+      <div class="brand-sub">ЦЕНТР ОБНОВЛЕНИЙ ПРОГРАММ И ДРАЙВЕРОВ &nbsp;·&nbsp; ПОРТАТИВНЫЙ РЕЖИМ &nbsp;·&nbsp; v__VERSION__ <span id="admin-badge" class="badge"></span></div>
+      <div class="hero-status" id="hero-status">СТАТУС: ЗАГРУЗКА…</div>
+      <div class="hero-meta" id="hero-meta"></div>
+    </div>
+    <div class="hero-right">
+      <div class="stats" id="stats"></div>
+      <div class="hero-btns">
+        <button id="btn-stop" class="neo danger hidden" title="Остановить текущую операцию">■&nbsp; СТОП</button>
+        <button id="btn-settings" class="neo icon" title="Настройки">⚙</button>
+        <button id="btn-help" class="neo icon" title="Справка">?</button>
+      </div>
+    </div>
+  </header>
+
+  <div id="admin-warn" class="warn hidden"></div>
+
+  <nav class="tabs" id="tabs">
+    <button class="tab active" data-tab="programs">ПРОГРАММЫ</button>
+    <button class="tab" data-tab="drivers">ДРАЙВЕРА</button>
+    <span class="tabs-spacer"></span>
+    <button class="tab" data-tab="history">ИСТОРИЯ И ОТКАТ</button>
+  </nav>
+
+  <section class="toolbar glass" id="toolbar"></section>
+
+  <main class="work" id="work">
+    <div class="content" id="content">
+      <div class="table-pane" id="table-pane"><table id="grid"><thead></thead><tbody></tbody></table><div id="empty" class="empty hidden"></div></div>
+      <div class="splitter" id="split-details" title="Потяните, чтобы изменить высоту описания"></div>
+      <div class="details" id="details"></div>
+    </div>
+    <div class="splitter" id="split-log" title="Потяните, чтобы изменить высоту журнала"></div>
+    <div class="logpane" id="logpane">
+      <div class="log-head">
+        <span class="log-title">ЖУРНАЛ</span>
+        <span class="log-hint">потяните границу выше, чтобы изменить размер</span>
+        <span class="spacer"></span>
+        <button class="neo mini" id="log-copy">КОПИРОВАТЬ</button>
+        <button class="neo mini" id="log-clear">ОЧИСТИТЬ</button>
+      </div>
+      <div class="log" id="log"></div>
+    </div>
+  </main>
+
+  <footer class="bottom glass">
+    <div class="pbar" id="pbar"><div class="pfill" id="pfill"></div></div>
+    <div class="bstatus" id="bstatus">Готов.</div>
+    <button class="neo" id="btn-export">ЭКСПОРТ CSV</button>
+  </footer>
+</div>
+
+<div id="ctx" class="ctx hidden"></div>
+<div id="modal-root"></div>
+<div id="toasts"></div>
+<script src="/app.js"></script>
+</body>
+</html>

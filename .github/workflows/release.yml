@@ -1,5 +1,4 @@
-# При создании тега вида v1.0.0 собирает portable-exe на Windows
-# и прикладывает его к релизу на GitHub. Можно запустить и вручную (Actions → Run workflow).
+# Сборка portable-exe на Windows. Тег вида v1.5.1 публикует релиз; ручной запуск только собирает и проверяет.
 name: Build & Release
 on:
   push:
@@ -16,37 +15,103 @@ jobs:
       PYTHONUTF8: "1"
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-go@v5
         with:
-          python-version: "3.12"
-      - name: Tests
-        run: python tests/test_logic.py
-      - name: Smoke test on real Windows (read-only)
-        id: smoke
+          go-version: "1.22"
+
+      - name: Version
+        id: ver
+        shell: pwsh
+        run: |
+          if ("${{ github.ref_type }}" -eq "tag") { $v = "${{ github.ref_name }}".TrimStart('v') }
+          else { $v = (Select-String -Path app.go -Pattern 'var Version = "([^"]+)"').Matches[0].Groups[1].Value }
+          "version=$v" >> $env:GITHUB_OUTPUT
+          "Версия: $v"
+
+      - name: Vet + tests on real Windows
+        shell: pwsh
+        run: |
+          go vet ./...
+          go test -v -count=1 -timeout 15m ./... 2>&1 | Tee-Object -FilePath test.txt
+          exit $LASTEXITCODE
+
+      - name: Smoke test on real system (read-only)
         continue-on-error: true
         shell: pwsh
-        run: python tests/test_windows_smoke.py 2>&1 | Tee-Object -FilePath smoke.txt; exit $LASTEXITCODE
-      - name: Smoke report
+        run: |
+          $env:UC_SMOKE = "1"
+          go test -run TestSmokeRealSystem -v -count=1 -timeout 20m ./... 2>&1 | Tee-Object -FilePath smoke.txt
+          exit $LASTEXITCODE
+
+      - name: Admin manifest (UAC at launch)
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          go install github.com/tc-hib/go-winres@latest
+          $v = "${{ steps.ver.outputs.version }}"
+          go-winres simply --arch amd64 --manifest gui --admin --file-version "$v.0" --product-version "$v.0" --file-description "Update Checker" --product-name "Update Checker"
+          Get-ChildItem *.syso | ForEach-Object { "manifest resource: $($_.Name)" }
+
+      - name: Build portable exe
+        shell: pwsh
+        run: |
+          $v = "${{ steps.ver.outputs.version }}"
+          $exe = "UpdateChecker-Portable-v$v.exe"
+          go build -trimpath -ldflags "-s -w -H=windowsgui -X main.Version=$v" -o $exe .
+          (Get-FileHash $exe -Algorithm SHA256).Hash.ToLower() + "  " + $exe | Out-File -Encoding ascii "$exe.sha256.txt"
+          Get-Item $exe | Format-List Name, Length
+
+      - name: UI smoke test (built exe + real Edge)
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $v = "${{ steps.ver.outputs.version }}"
+          $exe = Resolve-Path "UpdateChecker-Portable-v$v.exe"
+          $data = Join-Path $env:RUNNER_TEMP "ucdata"; New-Item -ItemType Directory -Force $data | Out-Null
+          $p = Start-Process -FilePath $exe -ArgumentList "--demo","--no-window","--no-elevate","--port","18777","--data",$data -PassThru
+          Start-Sleep 3
+          $out = @()
+          $out += "process alive: $(-not $p.HasExited)"
+          $html = (Invoke-WebRequest http://127.0.0.1:18777/ -UseBasicParsing).Content
+          $out += "index: $($html.Length) bytes, version in page: $($html.Contains("v$v"))"
+          $edge = "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe"
+          $out += "edge: $edge exists=$(Test-Path $edge)"
+          & $edge --headless --disable-gpu --no-first-run --user-data-dir="$env:RUNNER_TEMP\edge" --virtual-time-budget=15000 --dump-dom http://127.0.0.1:18777/ 2>$null | Out-File -Encoding utf8 dom.html
+          $dom = Get-Content dom.html -Raw -Encoding utf8
+          foreach ($needle in @("ПРОГРАММЫ","ДРАЙВЕРА","ИСТОРИЯ И ОТКАТ","Mozilla Firefox","ЕСТЬ ОБНОВЛЕНИЕ","СТАТУС:")) { $out += "DOM contains '$needle': $($dom.Contains($needle))" }
+          $out += "DOM length: $($dom.Length)"
+          Stop-Process -Id $p.Id -Force
+          $out | Tee-Object -FilePath ui.txt
+          if (-not $dom.Contains("Mozilla Firefox")) { exit 1 }
+
+      - name: Report (annotations)
         if: always()
         shell: pwsh
         run: |
-          $t = Get-Content smoke.txt -Raw -ErrorAction SilentlyContinue
-          if (-not $t) { $t = 'no output' }
-          $t = "outcome=${{ steps.smoke.outcome }}`n" + $t
-          $t = $t.Substring(0, [Math]::Min($t.Length, 3500)) -replace '%','%25' -replace "`r",'' -replace "`n",'%0A'
-          Write-Output "::notice title=smoke::$t"
-      - name: Build portable exe
-        run: |
-          pip install pyinstaller
-          pyinstaller --onefile --noconsole --uac-admin --clean --name UpdateChecker-Portable update_checker.py
+          function Emit($title, $file, $tail) {
+            if (-not (Test-Path $file)) { return }
+            $t = Get-Content $file -Raw -Encoding utf8
+            if ($tail) { $t = ($t -split "`n" | Select-Object -Last $tail) -join "`n" }
+            $t = $t.Substring([Math]::Max(0, $t.Length - 3500)) -replace '%','%25' -replace "`r",'' -replace "`n",'%0A'
+            Write-Output "::notice title=$title::$t"
+          }
+          Emit "tests" "test.txt" 40
+          Emit "smoke" "smoke.txt" 0
+          Emit "ui" "ui.txt" 0
+
       - uses: actions/upload-artifact@v4
         with:
-          name: UpdateChecker-Portable
-          path: dist/UpdateChecker-Portable.exe
+          name: UpdateChecker-Portable-v${{ steps.ver.outputs.version }}
+          path: |
+            UpdateChecker-Portable-v${{ steps.ver.outputs.version }}.exe
+            UpdateChecker-Portable-v${{ steps.ver.outputs.version }}.exe.sha256.txt
+
       - name: Publish release
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/UpdateChecker-Portable.exe
+          files: |
+            UpdateChecker-Portable-v${{ steps.ver.outputs.version }}.exe
+            UpdateChecker-Portable-v${{ steps.ver.outputs.version }}.exe.sha256.txt
           generate_release_notes: true
           body_path: release_notes.md
