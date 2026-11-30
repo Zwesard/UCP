@@ -484,8 +484,27 @@ $('#log-clear').onclick = () => { logEl.innerHTML = ''; jobs.clear(); };
 $('#log-copy').onclick = () => { navigator.clipboard.writeText(logEl.innerText); toast('Журнал скопирован'); };
 
 /* -------------------------------------------------------- разделители / размеры */
-const LS = { get: (k, d) => { try { return Number(localStorage.getItem(k)) || d; } catch { return d; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch { } } };
-let logH = LS.get('uc.logH', 120), detH = LS.get('uc.detH', 215);
+/* Размеры панелей и окна хранятся в settings.json (а не в браузере: адрес окна каждый раз другой). */
+let SAVED = {}; try { SAVED = JSON.parse(document.querySelector('meta[name=ui]').content) || {}; } catch { }
+let logH = SAVED.log_h || 120, detH = SAVED.details_h || 215;
+let uiTimer = null, uiPending = {};
+function saveUI(patch) {
+  Object.assign(uiPending, patch); clearTimeout(uiTimer);
+  uiTimer = setTimeout(() => { const p = uiPending; uiPending = {}; api('/api/ui', p).catch(() => { }); }, 400);
+}
+function flushUI() { // при закрытии окна — отправить немедленно
+  const m = winMetrics(); if (m) Object.assign(uiPending, m);
+  if (Object.keys(uiPending).length) { navigator.sendBeacon('/api/ui?t=' + TOKEN, new Blob([JSON.stringify(uiPending)], { type: 'application/json' })); uiPending = {}; }
+}
+let lastWin = '';
+function winMetrics() {
+  const max = outerWidth >= screen.availWidth - 2 && outerHeight >= screen.availHeight - 2;
+  const m = max ? { win_max: true } : { win_w: outerWidth, win_h: outerHeight, win_x: screenX, win_y: screenY, win_max: false };
+  if (!max && (outerWidth < 600 || outerHeight < 400)) return null;
+  const key = JSON.stringify(m); if (key === lastWin) return null; lastWin = key; return m;
+}
+setInterval(() => { const m = winMetrics(); if (m) saveUI(m); }, 1500);
+addEventListener('pagehide', flushUI);
 const MIN_TABLE = 110, MIN_DET = 90, MIN_LOG = 60, SPL = 9;
 function applySizes() {
   const work = $('#work').getBoundingClientRect().height; if (!work) return;
@@ -497,12 +516,12 @@ function applySizes() {
   document.documentElement.style.setProperty('--log-h', logH + 'px');
   document.documentElement.style.setProperty('--details-h', detH + 'px');
 }
-function ensureLogVisible() { if (logH < 130) { logH = 200; applySizes(); LS.set('uc.logH', logH); } }
+function ensureLogVisible() { if (logH < 130) { logH = 200; applySizes(); saveUI({ log_h: Math.round(logH) }); } }
 function splitter(el, onMove) {
   el.addEventListener('pointerdown', e => {
     e.preventDefault(); el.setPointerCapture(e.pointerId); el.classList.add('drag'); document.body.classList.add('resizing');
     const move = ev => { onMove(ev); applySizes(); };
-    const up = () => { el.classList.remove('drag'); document.body.classList.remove('resizing'); el.removeEventListener('pointermove', move); el.removeEventListener('pointerup', up); LS.set('uc.logH', logH); LS.set('uc.detH', detH); };
+    const up = () => { el.classList.remove('drag'); document.body.classList.remove('resizing'); el.removeEventListener('pointermove', move); el.removeEventListener('pointerup', up); saveUI({ log_h: Math.round(logH), details_h: Math.round(detH) }); };
     el.addEventListener('pointermove', move); el.addEventListener('pointerup', up);
   });
 }

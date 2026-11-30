@@ -30,11 +30,12 @@ func writeCrash(dir string, r any) {
 }
 
 // openWindow открывает интерфейс в отдельном окне-приложении Edge/Chrome (без вкладок и адресной строки).
-func openWindow(url string) {
+func openWindow(url string, ui UISettings) {
 	if b := findBrowser(); b != "" {
 		profile := filepath.Join(os.TempDir(), "UpdateChecker-profile")
-		c := exec.Command(b, "--app="+url, "--user-data-dir="+profile, "--no-first-run",
-			"--no-default-browser-check", "--window-size=1320,900", "--disable-extensions")
+		args := append([]string{"--app=" + url, "--user-data-dir=" + profile, "--no-first-run",
+			"--no-default-browser-check", "--disable-extensions"}, windowArgs(ui)...)
+		c := exec.Command(b, args...)
 		if c.Start() == nil {
 			return
 		}
@@ -103,7 +104,10 @@ func main() {
 	if noWindow {
 		fmt.Println("URL:", url)
 	} else {
-		openWindow(url)
+		app.mu.Lock()
+		ui := app.set.UI
+		app.mu.Unlock()
+		openWindow(url, ui)
 	}
 	time.AfterFunc(600*time.Millisecond, func() { _ = app.startScanPrograms() }) // проверка при каждом запуске
 
@@ -140,4 +144,20 @@ func shouldQuit(now time.Time, clients int, lastPing, started time.Time, busy bo
 		return now.Sub(started) > 120*time.Second
 	}
 	return now.Sub(lastPing) > 20*time.Second
+}
+
+// windowArgs — размер, положение и «развёрнутость» окна из сохранённых настроек (с проверкой на разумность).
+func windowArgs(u UISettings) []string {
+	w, h := 1320, 900
+	if u.WinW >= 900 && u.WinW <= 12000 && u.WinH >= 560 && u.WinH <= 12000 {
+		w, h = u.WinW, u.WinH
+	}
+	args := []string{fmt.Sprintf("--window-size=%d,%d", w, h)}
+	if u.WinPos && u.WinX > -12000 && u.WinX < 20000 && u.WinY > -12000 && u.WinY < 20000 {
+		args = append(args, fmt.Sprintf("--window-position=%d,%d", u.WinX, u.WinY))
+	}
+	if u.WinMax {
+		args = append(args, "--start-maximized")
+	}
+	return args
 }

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"strings"
@@ -118,6 +119,7 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /api/drivers/backup_all", g(s.run(func(r *http.Request) error { return s.app.startBackupAll() })))
 	m.HandleFunc("POST /api/drivers/vendor", g(s.vendor))
 	m.HandleFunc("POST /api/settings", g(s.settings))
+	m.HandleFunc("POST /api/ui", g(s.uiSizes))
 	m.HandleFunc("GET /api/history/log", g(s.historyLog))
 	m.HandleFunc("POST /api/history/clear", g(func(w http.ResponseWriter, r *http.Request) {
 		s.app.mu.Lock()
@@ -183,7 +185,10 @@ func (s *Server) index(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	page := strings.NewReplacer("__TOKEN__", s.token, "__VERSION__", Version).Replace(string(b))
+	s.app.mu.Lock()
+	ui, _ := json.Marshal(s.app.set.UI) // только числа и булевы значения — безопасно для атрибута
+	s.app.mu.Unlock()
+	page := strings.NewReplacer("__TOKEN__", s.token, "__VERSION__", Version, "__UI__", string(ui)).Replace(string(b))
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	_, _ = w.Write([]byte(page))
@@ -490,4 +495,77 @@ func (s *Server) export(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="UpdateChecker-v%s-%s.csv"`, Version, tab))
 	_, _ = w.Write(buf.Bytes())
+}
+
+type uiPatch struct {
+	LogH, DetailsH, WinW, WinH, WinX, WinY *int
+	WinPos, WinMax                         *bool
+}
+
+func (p *uiPatch) UnmarshalJSON(b []byte) error {
+	// Числа принимаем и дробными (размеры при перетаскивании бывают дробными) — округляем.
+	var raw struct {
+		LogH     *float64 `json:"log_h"`
+		DetailsH *float64 `json:"details_h"`
+		WinW     *float64 `json:"win_w"`
+		WinH     *float64 `json:"win_h"`
+		WinX     *float64 `json:"win_x"`
+		WinY     *float64 `json:"win_y"`
+		WinPos   *bool    `json:"win_pos"`
+		WinMax   *bool    `json:"win_max"`
+	}
+	if err := json.Unmarshal(b, &raw); err != nil {
+		return err
+	}
+	toInt := func(f *float64) *int {
+		if f == nil || math.IsNaN(*f) || math.IsInf(*f, 0) || math.Abs(*f) > 1e7 {
+			return nil
+		}
+		n := int(math.Round(*f))
+		return &n
+	}
+	*p = uiPatch{toInt(raw.LogH), toInt(raw.DetailsH), toInt(raw.WinW), toInt(raw.WinH), toInt(raw.WinX), toInt(raw.WinY), raw.WinPos, raw.WinMax}
+	return nil
+}
+
+func inRange(p *int, lo, hi int) (int, bool) {
+	if p == nil || *p < lo || *p > hi {
+		return 0, false
+	}
+	return *p, true
+}
+
+// uiSizes сохраняет размеры панелей и окна (значения вне разумных пределов игнорируются).
+func (s *Server) uiSizes(w http.ResponseWriter, r *http.Request) {
+	var p uiPatch
+	if !readBody(r, &p) {
+		fail(w, 400, "bad request")
+		return
+	}
+	a := s.app
+	a.mu.Lock()
+	u := &a.set.UI
+	if v, ok := inRange(p.LogH, 60, 3000); ok {
+		u.LogH = v
+	}
+	if v, ok := inRange(p.DetailsH, 90, 3000); ok {
+		u.DetailsH = v
+	}
+	if v, ok := inRange(p.WinW, 600, 12000); ok {
+		u.WinW = v
+	}
+	if v, ok := inRange(p.WinH, 400, 12000); ok {
+		u.WinH = v
+	}
+	if x, ok := inRange(p.WinX, -12000, 20000); ok {
+		if y, ok2 := inRange(p.WinY, -12000, 20000); ok2 {
+			u.WinX, u.WinY, u.WinPos = x, y, true
+		}
+	}
+	if p.WinMax != nil {
+		u.WinMax = *p.WinMax
+	}
+	a.save()
+	a.mu.Unlock() // состояние не рассылаем: размеры не должны перерисовывать интерфейс
+	okJSON(w, nil)
 }

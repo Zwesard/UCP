@@ -518,3 +518,69 @@ func TestShouldQuit(t *testing.T) {
 		t.Error("в первые 2 минуты без окна выходить рано")
 	}
 }
+
+// ------------------------------------------------- запоминание размеров ---
+func TestUISizesPersistAndValidate(t *testing.T) {
+	s, app := newTestServer(t)
+	post := func(body string) int { return call(s, "POST", "/api/ui", "127.0.0.1:1", "tok123", body).Code }
+	if c := post(`{"log_h":300,"details_h":240,"win_w":1500,"win_h":950,"win_x":-1200,"win_y":40,"win_max":false}`); c != 200 {
+		t.Fatalf("сохранение: %d", c)
+	}
+	u := app.set.UI
+	if u.LogH != 300 || u.DetailsH != 240 || u.WinW != 1500 || u.WinH != 950 || u.WinX != -1200 || u.WinY != 40 || !u.WinPos || u.WinMax {
+		t.Fatalf("сохранено неверно: %+v", u)
+	}
+	// дробные размеры (бывают при перетаскивании) округляются, а не отклоняют весь запрос
+	if c := post(`{"log_h":229.703125,"details_h":239.4}`); c != 200 || app.set.UI.LogH != 230 || app.set.UI.DetailsH != 239 {
+		t.Fatalf("дробные значения: код %d, %+v", c, app.set.UI)
+	}
+	post(`{"log_h":300,"details_h":240}`)
+	u = app.set.UI
+	// нелепые значения игнорируются, прежние остаются
+	post(`{"log_h":5,"details_h":99999,"win_w":10,"win_h":99999,"win_x":999999,"win_y":0}`)
+	if app.set.UI != u {
+		t.Errorf("значения вне диапазона не должны сохраняться: %+v", app.set.UI)
+	}
+	// «развёрнуто» не затирает обычный размер (он нужен при выходе из развёрнутого состояния)
+	post(`{"win_max":true}`)
+	if !app.set.UI.WinMax || app.set.UI.WinW != 1500 {
+		t.Errorf("развёрнутое окно: %+v", app.set.UI)
+	}
+	// после «перезапуска» (новый App на тех же данных) размеры восстановлены и попадают в страницу
+	app2 := NewApp(app.dir)
+	if app2.set.UI.LogH != 300 || app2.set.UI.WinW != 1500 {
+		t.Fatalf("после перезапуска: %+v", app2.set.UI)
+	}
+	s2 := NewServer(app2, "tok999", 1)
+	page := call(s2, "GET", "/", "127.0.0.1:1", "", "").Body.String()
+	if !strings.Contains(page, `"log_h":300`) || !strings.Contains(page, `"details_h":240`) || strings.Contains(page, "__UI__") {
+		t.Errorf("сохранённые размеры не попали в страницу")
+	}
+	var st map[string]any
+	json.Unmarshal(call(s2, "GET", "/api/state", "127.0.0.1:1", "tok999", "").Body.Bytes(), &st)
+	if ui, ok := st["ui"].(map[string]any); !ok || ui["log_h"].(float64) != 300 {
+		t.Errorf("state.ui: %v", st["ui"])
+	}
+	// старый settings.json без блока ui загружается без ошибок
+	p := filepath.Join(t.TempDir(), "settings.json")
+	os.WriteFile(p, []byte(`{"close_mode":"ask"}`), 0o644)
+	if o := loadSettings(p).UI; o != (UISettings{}) {
+		t.Errorf("по умолчанию размеры не заданы: %+v", o)
+	}
+}
+
+func TestWindowArgs(t *testing.T) {
+	if a := windowArgs(UISettings{}); strings.Join(a, " ") != "--window-size=1320,900" {
+		t.Errorf("по умолчанию: %v", a)
+	}
+	a := strings.Join(windowArgs(UISettings{WinW: 1500, WinH: 950, WinX: -1200, WinY: 0, WinPos: true}), " ")
+	if a != "--window-size=1500,950 --window-position=-1200,0" {
+		t.Errorf("сохранённые размер и положение (0 — валидная координата): %s", a)
+	}
+	if a := strings.Join(windowArgs(UISettings{WinW: 1500, WinH: 950, WinMax: true}), " "); !strings.Contains(a, "--start-maximized") {
+		t.Errorf("развёрнутое окно: %s", a)
+	}
+	if a := strings.Join(windowArgs(UISettings{WinW: 100, WinH: 50, WinX: 999999, WinPos: true}), " "); a != "--window-size=1320,900" {
+		t.Errorf("нелепые значения должны заменяться значениями по умолчанию: %s", a)
+	}
+}

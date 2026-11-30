@@ -102,6 +102,15 @@ jobs:
             while (-not $p.HasExited -and ((Get-Date) - $t0).TotalSeconds -lt 70) { Start-Sleep 2 }
             $out += "after closing the window the program exited by itself: $($p.HasExited) ($([int]((Get-Date) - $t0).TotalSeconds) s)"
             if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
+            # размеры окна и панелей сохраняются в settings.json и применяются при следующем запуске
+            $cfg = Get-Content "$data\settings.json" -Raw -Encoding utf8 | ConvertFrom-Json
+            $out += "saved ui: window $($cfg.ui.win_w)x$($cfg.ui.win_h) pos=$($cfg.ui.win_x),$($cfg.ui.win_y) max=$($cfg.ui.win_max) log_h=$($cfg.ui.log_h) details_h=$($cfg.ui.details_h)"
+            $p2 = Start-Process -FilePath $exe -ArgumentList "--no-elevate","--port","18779","--data",$data -PassThru
+            Start-Sleep 10
+            $e2 = @(Get-CimInstance Win32_Process -Filter "Name='msedge.exe'" | Where-Object { $_.CommandLine -like "*--app=http://127.0.0.1:18779*" })
+            if ($e2.Count -gt 0) { $out += "second launch, Edge window args: " + ((($e2[0].CommandLine -split ' ') | Where-Object { $_ -like '--window-*' -or $_ -like '--start-max*' }) -join ' ') } else { $out += "second launch: окно Edge не найдено" }
+            Get-CimInstance Win32_Process -Filter "Name='msedge.exe'" | Where-Object { $_.CommandLine -like '*UpdateChecker-profile*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+            Start-Sleep 2; if (-not $p2.HasExited) { Stop-Process -Id $p2.Id -Force }
             if (Test-Path "$data\uc-crash.log") { $out += "CRASH LOG: $(Get-Content "$data\uc-crash.log" -Raw)" }
           } catch { $out += "EXCEPTION: $_" }
           $out | Tee-Object -FilePath ui.txt

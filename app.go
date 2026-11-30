@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-var Version = "1.5.1"
+var Version = "1.5.2"
 
 const AppName = "Update Checker"
 
@@ -443,7 +443,7 @@ func (a *App) snapshot() map[string]any {
 			"close_mode": a.set.CloseMode, "sources": a.set.Sources, "drivers": a.set.Drivers,
 			"idle_seconds": a.set.IdleSeconds, "driver_idle_seconds": a.set.DriverIdleSeconds,
 		},
-		"data_dir": a.dir,
+		"data_dir": a.dir, "ui": a.set.UI,
 	}
 }
 

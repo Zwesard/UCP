@@ -14,6 +14,18 @@ type DriverOpts struct {
 	ScanOnStart  bool `json:"scan_on_start"`
 }
 
+// UISettings — запоминаемые размеры: высоты перетаскиваемых панелей и размер/положение окна.
+type UISettings struct {
+	LogH     int  `json:"log_h"`
+	DetailsH int  `json:"details_h"`
+	WinW     int  `json:"win_w"`
+	WinH     int  `json:"win_h"`
+	WinX     int  `json:"win_x"`
+	WinY     int  `json:"win_y"`
+	WinPos   bool `json:"win_pos"` // положение окна известно (0,0 — тоже валидное положение)
+	WinMax   bool `json:"win_max"`
+}
+
 type Pin struct {
 	Name    string `json:"name"`
 	Version string `json:"version"`
@@ -49,6 +61,7 @@ type Settings struct {
 	DrvPins           map[string]Pin  `json:"drv_pins"`
 	DrvCache          []Driver        `json:"drv_cache"`
 	DrvCacheTime      string          `json:"drv_cache_time"`
+	UI                UISettings      `json:"ui"`
 }
 
 func defaultSettings() Settings {
