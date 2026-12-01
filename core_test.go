@@ -23,6 +23,7 @@ const wgUp = `Имя                 Код              Версия   Дост
 Mozilla Firefox     Mozilla.Firefox  130.0    131.0     winget
 7-Zip 23.01 (x64)   7zip.7zip        23.01    24.08     winget
 Telegram            9NZTWSQNTD0S     4.0      5.0       msstore
+Google Chrome       Google.Chrome    120.0    121.0     winget
 3 обновлений доступно.
 `
 const wgLs = `Имя                 Код                  Версия   Источник
@@ -153,12 +154,20 @@ func TestScanPrograms(t *testing.T) {
 	}
 	want := map[string][2]string{
 		"Mozilla Firefox (x64 ru)": {"update", "winget"}, "7-Zip 23.01 (x64)": {"update", "winget"},
-		"Notepad++ (64-bit)": {"ok", "winget"}, "Google Chrome": {"update", "choco"}, "Random Tool": {"unknown", ""},
+		"Notepad++ (64-bit)": {"ok", "winget"}, "Google Chrome": {"update", "winget"}, "Random Tool": {"unknown", ""},
 		"git": {"update", "scoop"}, "jq": {"ok", "scoop"}, "Telegram": {"update", "msstore"}, "vlc": {"ok", "choco"},
 	}
 	for n, w := range want {
 		if st[n] != w {
 			t.Errorf("%s: получено %v, ожидалось %v", n, st[n], w)
+		}
+	}
+	for _, p := range items { // та же программа найдена и в Chocolatey — это запасной источник
+		if p.Name == "Google Chrome" && (len(p.Alts) != 1 || p.Alts[0].Source != "choco" || p.Alts[0].Available != "121.0") {
+			t.Errorf("запасные источники Chrome: %+v", p.Alts)
+		}
+		if p.Name == "7-Zip 23.01 (x64)" && len(p.Alts) != 0 {
+			t.Errorf("у 7-Zip запасных источников быть не должно: %+v", p.Alts)
 		}
 	}
 	if !strings.Contains(strings.Join(logs, "\n"), "winget: известных программ") {
@@ -582,5 +591,113 @@ func TestWindowArgs(t *testing.T) {
 	}
 	if a := strings.Join(windowArgs(UISettings{WinW: 100, WinH: 50, WinX: 999999, WinPos: true}), " "); a != "--window-size=1320,900" {
 		t.Errorf("нелепые значения должны заменяться значениями по умолчанию: %s", a)
+	}
+}
+
+// ------------------------------------------- коды winget и цепочка обновления ---
+func TestJudgeExplainsExitCodes(t *testing.T) {
+	var logs []string
+	jl := func(s string) { logs = append(logs, s) }
+	o := judge(RunResult{Code: 0x8A15002B}, jl, nil)
+	if o.OK || o.Reason != "not_applicable" || o.Code != "0x8a15002b" || !strings.Contains(strings.Join(logs, ""), "не подходит к вашей установке") {
+		t.Errorf("0x8A15002B: %+v %v", o, logs)
+	}
+	if o := judge(RunResult{Code: 0x8A150010}, jl, nil); o.Reason != "not_applicable" {
+		t.Errorf("0x8A150010: %+v", o)
+	}
+	if o := judge(RunResult{Code: 1603}, jl, nil); o.Reason != "error" {
+		t.Errorf("обычная ошибка: %+v", o)
+	}
+	logs = nil
+	o = judge(RunResult{Idle: true}, jl, []string{"Найдено", "Скачивание https://nodejs.org/dist/v26.14.0/node-v26.14.0-x64.msi"})
+	if o.Reason != "hang" || !strings.Contains(strings.Join(logs, ""), "nodejs.org") {
+		t.Errorf("зависание должно называть сайт загрузки: %+v %v", o, logs)
+	}
+	if !judge(RunResult{Code: 0}, jl, nil).OK || !judge(RunResult{Cancelled: true}, jl, nil).Cancelled {
+		t.Error("успех и отмена")
+	}
+	if lastHost([]string{"без ссылок"}) != "" {
+		t.Error("lastHost без ссылок")
+	}
+}
+
+func TestInstallOverCommand(t *testing.T) {
+	c := strings.Join(installCmd(Program{Source: "winget", ID: "Apple.Bonjour"}, false), " ")
+	if !strings.HasPrefix(c, "winget install --id Apple.Bonjour --exact") || strings.Contains(c, "--force") {
+		t.Errorf("install: %s", c)
+	}
+	if f := strings.Join(installCmd(Program{Source: "winget", ID: "X"}, true), " "); !strings.HasSuffix(f, "--force") {
+		t.Errorf("install --force: %s", f)
+	}
+	if installCmd(Program{Source: "choco", ID: "x"}, false) != nil {
+		t.Error("установка поверх — только для winget/msstore")
+	}
+}
+
+func TestFallbackChainDemo(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("демо-команды используют sh")
+	}
+	t.Setenv("UC_DATA_DIR", t.TempDir())
+	a := NewApp(dataDir())
+	a.enableDemo()
+	defer func() { demoMode, scanDemo = false, false; delete(notApplicableCodes, 43) }()
+	a.set.IdleSeconds = 5
+	run := func(name string) HistEntry {
+		p, ok := a.findProgram(norm(name))
+		if !ok {
+			t.Fatalf("нет программы %s", name)
+		}
+		if err := a.startProgramJobs([]ProgJob{{Item: p, Action: "update"}}); err != nil {
+			t.Fatal(err)
+		}
+		waitIdle(t, a, 30*time.Second)
+		return a.set.History[len(a.set.History)-1]
+	}
+	logOf := func(h HistEntry) string { return strings.Join(h.Log, "\n") }
+
+	h := run("NotApplicable App") // upgrade не применим → установка поверх помогает
+	if !h.OK || !strings.Contains(logOf(h), "установить новую версию поверх") || !strings.Contains(logOf(h), "установка поверх") {
+		t.Errorf("установка поверх: ok=%v\n%s", h.OK, logOf(h))
+	}
+	if _, bad := a.set.Failed[norm("NotApplicable App")]; bad {
+		t.Error("после успеха пометки быть не должно")
+	}
+	h = run("Stubborn App") // не помогла и установка поверх → выручает Chocolatey
+	if !h.OK || !strings.Contains(logOf(h), "winget install --force") || !strings.Contains(logOf(h), "Проверяю другой источник: Chocolatey") {
+		t.Errorf("другой источник: ok=%v\n%s", h.OK, logOf(h))
+	}
+	h = run("Dead End") // ничего не помогло → пометка и подсказка про ручную установку
+	if h.OK || !strings.Contains(logOf(h), "ПКМ по программе") {
+		t.Errorf("безнадёжный случай: ok=%v\n%s", h.OK, logOf(h))
+	}
+	key := norm("Dead End")
+	if f := a.set.Failed[key]; f.Reason != "not_applicable" || f.Available != "1.2" {
+		t.Fatalf("пометка: %+v", f)
+	}
+	view := func() ProgramView {
+		for _, v := range a.snapshot()["programs"].([]ProgramView) {
+			if v.Key == key {
+				return v
+			}
+		}
+		return ProgramView{}
+	}
+	if v := view(); v.Failed != "not_applicable" || !v.Updatable {
+		t.Errorf("в снимке: %+v", v) // выбрать вручную можно, но «Обновить все» пропустит
+	}
+	a.mu.Lock() // вышла новая версия — прошлая неудача больше не считается
+	for i := range a.programs {
+		if a.programs[i].Key() == key {
+			a.programs[i].Available = "1.3"
+		}
+	}
+	a.mu.Unlock()
+	if view().Failed != "" {
+		t.Error("для новой версии пометка должна исчезнуть")
+	}
+	a.clearFailed([]string{key})
+	if _, bad := a.set.Failed[key]; bad {
+		t.Error("clearFailed")
 	}
 }

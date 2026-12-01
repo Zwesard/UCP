@@ -26,6 +26,14 @@ type UISettings struct {
 	WinMax   bool `json:"win_max"`
 }
 
+// FailRec — неудачная попытка обновления: пока доступная версия та же, программа не входит в «Обновить все».
+type FailRec struct {
+	Available string `json:"available"`
+	Reason    string `json:"reason"` // not_applicable | hang | error
+	Code      string `json:"code"`
+	Time      string `json:"time"`
+}
+
 type Pin struct {
 	Name    string `json:"name"`
 	Version string `json:"version"`
@@ -49,19 +57,20 @@ type HistEntry struct {
 // Settings хранится в settings.json рядом с программой (портативный режим).
 // Имена полей совместимы с файлом предыдущей (Python) версии.
 type Settings struct {
-	CloseMode         string          `json:"close_mode"` // ask | auto | never
-	Sources           map[string]bool `json:"sources"`
-	Drivers           DriverOpts      `json:"drivers"`
-	IdleSeconds       int             `json:"idle_seconds"`        // зависание установки программы
-	DriverIdleSeconds int             `json:"driver_idle_seconds"` // зависание установки драйвера
-	Pins              map[string]Pin  `json:"pins"`
-	History           []HistEntry     `json:"history"`
-	Cache             []Program       `json:"cache"`
-	CacheTime         string          `json:"cache_time"`
-	DrvPins           map[string]Pin  `json:"drv_pins"`
-	DrvCache          []Driver        `json:"drv_cache"`
-	DrvCacheTime      string          `json:"drv_cache_time"`
-	UI                UISettings      `json:"ui"`
+	CloseMode         string             `json:"close_mode"` // ask | auto | never
+	Sources           map[string]bool    `json:"sources"`
+	Drivers           DriverOpts         `json:"drivers"`
+	IdleSeconds       int                `json:"idle_seconds"`        // зависание установки программы
+	DriverIdleSeconds int                `json:"driver_idle_seconds"` // зависание установки драйвера
+	Pins              map[string]Pin     `json:"pins"`
+	History           []HistEntry        `json:"history"`
+	Cache             []Program          `json:"cache"`
+	CacheTime         string             `json:"cache_time"`
+	DrvPins           map[string]Pin     `json:"drv_pins"`
+	DrvCache          []Driver           `json:"drv_cache"`
+	DrvCacheTime      string             `json:"drv_cache_time"`
+	UI                UISettings         `json:"ui"`
+	Failed            map[string]FailRec `json:"failed"`
 }
 
 func defaultSettings() Settings {
@@ -70,7 +79,7 @@ func defaultSettings() Settings {
 		Sources:     map[string]bool{"winget": true, "msstore": true, "choco": true, "scoop": true},
 		Drivers:     DriverOpts{RestorePoint: true, Backup: true, SkipHighRisk: true, HideInbox: true, ScanOnStart: true},
 		IdleSeconds: 90, DriverIdleSeconds: 300,
-		Pins: map[string]Pin{}, DrvPins: map[string]Pin{},
+		Pins: map[string]Pin{}, DrvPins: map[string]Pin{}, Failed: map[string]FailRec{},
 	}
 }
 
@@ -109,6 +118,9 @@ func loadSettings(path string) Settings {
 	}
 	if s.DrvPins == nil {
 		s.DrvPins = map[string]Pin{}
+	}
+	if s.Failed == nil {
+		s.Failed = map[string]FailRec{}
 	}
 	if s.IdleSeconds < 20 {
 		s.IdleSeconds = 90

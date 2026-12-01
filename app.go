@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-var Version = "1.5.2"
+var Version = "1.5.3"
 
 const AppName = "Update Checker"
 
@@ -329,6 +329,9 @@ func (a *App) addHistory(h HistEntry) {
 		a.set.History = a.set.History[len(a.set.History)-200:]
 	}
 	a.applyResult(h)
+	if h.OK && h.Kind == "program" {
+		delete(a.set.Failed, norm(h.Name)) // успех снимает пометку «не удалось»
+	}
 	a.set.Cache, a.set.DrvCache = a.programs, a.drivers
 	a.save()
 	a.mu.Unlock()
@@ -388,6 +391,8 @@ type ProgramView struct {
 	Key       string `json:"key"`
 	Pinned    bool   `json:"pinned"`
 	Updatable bool   `json:"updatable"`
+	Failed    string `json:"failed,omitempty"` // причина прошлой неудачи (для этой же доступной версии)
+	FailCode  string `json:"fail_code,omitempty"`
 }
 
 type DriverView struct {
@@ -417,7 +422,11 @@ func (a *App) snapshot() map[string]any {
 	progs := make([]ProgramView, 0, len(a.programs))
 	for _, p := range a.programs {
 		_, pin := a.set.Pins[p.Key()]
-		progs = append(progs, ProgramView{p, p.Key(), pin, a.updatableP(p)})
+		v := ProgramView{Program: p, Key: p.Key(), Pinned: pin, Updatable: a.updatableP(p)}
+		if f, bad := a.set.Failed[p.Key()]; bad && f.Available == p.Available && p.Status == "update" {
+			v.Failed, v.FailCode = f.Reason, f.Code
+		}
+		progs = append(progs, v)
 	}
 	drvs := make([]DriverView, 0, len(a.drivers))
 	for _, d := range a.drivers {
@@ -454,4 +463,22 @@ func exeBaseName() string {
 		return ""
 	}
 	return filepath.Base(exe)
+}
+
+// markFailed запоминает неудачную попытку: до выхода новой версии программа не попадает в «Обновить все».
+func (a *App) markFailed(p Program, reason, code string) {
+	a.mu.Lock()
+	a.set.Failed[p.Key()] = FailRec{Available: p.Available, Reason: reason, Code: code, Time: time.Now().Format("02.01.2006 15:04")}
+	a.save()
+	a.mu.Unlock()
+}
+
+func (a *App) clearFailed(keys []string) {
+	a.mu.Lock()
+	for _, k := range keys {
+		delete(a.set.Failed, k)
+	}
+	a.save()
+	a.mu.Unlock()
+	a.changed()
 }

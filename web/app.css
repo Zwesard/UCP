@@ -110,6 +110,7 @@ td.chk{text-align:center;padding:0}
 .avail{color:var(--accent)}
 tr.s-update{--stripe:var(--accent)} tr.s-pinned{--stripe:var(--purple)}
 tr.r-high.s-update{--stripe:var(--risk-high)} tr.r-mid.s-update{--stripe:var(--risk-mid)} tr.r-low.s-update{--stripe:var(--risk-low)}
+tr.s-failed{--stripe:var(--risk-mid)}
 tr.s-bad{--stripe:var(--danger)}
 .empty{position:absolute;inset:30px 0 0;display:flex;align-items:center;justify-content:center;color:var(--muted);text-align:center;padding:20px}
 
@@ -120,6 +121,7 @@ tr.s-bad{--stripe:var(--danger)}
 .pill.unknown{color:var(--dim);background:rgba(82,96,116,.12);border-color:rgba(82,96,116,.3)}
 .pill.pinned{color:var(--purple);background:rgba(157,127,255,.12);border-color:rgba(157,127,255,.4)}
 .pill.src{color:var(--electric);background:rgba(56,189,248,.10);border-color:rgba(56,189,248,.35)}
+.pill.manual{color:var(--risk-mid);background:rgba(255,122,61,.14);border-color:rgba(255,122,61,.55)}
 .pill.fail{color:var(--danger);background:rgba(255,77,109,.12);border-color:rgba(255,77,109,.4)}
 .pill.good{color:var(--risk-low);background:rgba(61,220,151,.12);border-color:rgba(61,220,151,.4)}
 .pill.high{color:var(--risk-high);background:rgba(255,61,90,.14);border-color:rgba(255,61,90,.55)}

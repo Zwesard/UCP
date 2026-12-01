@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -99,7 +100,130 @@ func (a *App) startProgramJobs(jobs []ProgJob) error {
 	return nil
 }
 
-var wingetHints = map[uint32]string{0x8A15002B: "обновление не применимо (программа уже актуальна или нужен другой источник)"}
+// Коды, при которых winget upgrade «видит» новую версию, но обновить «на месте» не может.
+var notApplicableCodes = map[uint32]bool{0x8A15002B: true, 0x8A150010: true}
+
+var wingetHints = map[uint32]string{
+	0x8A15002B: "winget нашёл новую версию, но её установщик не подходит к вашей установке (другой тип установщика или установка «для всех пользователей»)",
+	0x8A150010: "ни один установщик из каталога winget не подходит к этой системе",
+	0x8A15002D: "установщик не прошёл проверку безопасности",
+	0x8A150049: "не удалось выполнить установку MSI",
+}
+
+var reURL = regexp.MustCompile(`https?://([^/\s]+)`)
+
+// lastHost — адрес сайта из последней строки со ссылкой (куда шла загрузка).
+func lastHost(lines []string) string {
+	for i := len(lines) - 1; i >= 0; i-- {
+		if m := reURL.FindStringSubmatch(lines[i]); m != nil {
+			return m[1]
+		}
+	}
+	return ""
+}
+
+type outcome struct {
+	OK, Cancelled bool
+	Reason, Code  string // not_applicable | hang | error
+}
+
+var srcRU = map[string]string{"winget": "winget", "msstore": "Microsoft Store", "choco": "Chocolatey", "scoop": "Scoop"}
+
+// judge разбирает итог запуска, пишет понятное объяснение в журнал и возвращает исход.
+func judge(res RunResult, jl func(string), lines []string) outcome {
+	switch {
+	case res.Cancelled:
+		jl("⏹ Остановлено пользователем")
+		return outcome{Cancelled: true}
+	case res.OK():
+		jl("   ✔ готово")
+		return outcome{OK: true}
+	case res.Idle:
+		msg := "   ⚠ установка прервана: нет активности — вероятно, установщик завис"
+		if h := lastHost(lines); h != "" {
+			msg += fmt.Sprintf(" (последняя загрузка шла с %s: сайт мог не отвечать или быть слишком медленным)", h)
+		}
+		jl(msg)
+		return outcome{Reason: "hang"}
+	case res.Err != nil:
+		jl("   ⚠ не удалось запустить: " + res.Err.Error())
+		return outcome{Reason: "error"}
+	}
+	code := uint32(res.Code)
+	h, known := wingetHints[code]
+	if !known {
+		h = "попробуйте повторить или запустите программу от администратора"
+	}
+	jl(fmt.Sprintf("   ⚠ код 0x%x: %s", code, h))
+	o := outcome{Reason: "error", Code: fmt.Sprintf("0x%x", code)}
+	if notApplicableCodes[code] {
+		o.Reason = "not_applicable"
+	}
+	return o
+}
+
+func (a *App) stepCmd(it Program, step string) []string {
+	if demoMode {
+		return demoStepCmd(it, step)
+	}
+	switch step {
+	case "install":
+		return installCmd(it, false)
+	case "force":
+		return installCmd(it, true)
+	}
+	return upgradeCmd(it)
+}
+
+// updateProgram обновляет программу по цепочке: upgrade → установка поверх → другие источники.
+func (a *App) updateProgram(ctx context.Context, it Program, idle time.Duration, jl func(string), lines *[]string) outcome {
+	run := func(cmd []string) RunResult {
+		return streamCmd(ctx, cmd, jl, RunOpts{IdleLimit: idle, Sample: defaultSampler, SampleEvery: sampleEvery()})
+	}
+	cmd := a.stepCmd(it, "upgrade")
+	if cmd == nil {
+		jl("⚠ " + it.Name + ": действие не поддерживается для этого источника")
+		return outcome{Reason: "error"}
+	}
+	first := judge(run(cmd), jl, *lines)
+	if first.OK || first.Cancelled {
+		return first
+	}
+	if first.Reason == "not_applicable" && (it.Source == "winget" || it.Source == "msstore") {
+		jl("   ↪ Обновление «на месте» не применимо. Пробую установить новую версию поверх (winget install)…")
+		for i, step := range []string{"install", "force"} {
+			if i == 1 {
+				jl("   ↪ Ещё одна попытка: winget install --force…")
+			}
+			o := judge(run(a.stepCmd(it, step)), jl, *lines)
+			if o.OK {
+				jl("   ✔ готово (установка поверх)")
+				return o
+			}
+			if o.Cancelled {
+				return o
+			}
+		}
+	}
+	for _, alt := range it.Alts {
+		jl(fmt.Sprintf("   ↪ Проверяю другой источник: %s (%s)…", srcRU[alt.Source], alt.ID))
+		ap := Program{Name: it.Name, ID: alt.ID, Source: alt.Source, Available: alt.Available, Version: it.Version}
+		c := a.stepCmd(ap, "upgrade")
+		if c == nil {
+			continue
+		}
+		o := judge(run(c), jl, *lines)
+		if o.OK {
+			jl("   ✔ готово (источник: " + srcRU[alt.Source] + ")")
+			return o
+		}
+		if o.Cancelled {
+			return o
+		}
+	}
+	jl("   ℹ Автоматически обновить не удалось. Скачать установщик вручную: ПКМ по программе → «Найти установщик».")
+	return first
+}
 
 func (a *App) runProgramJobs(ctx context.Context, jobs []ProgJob) {
 	idle := a.idleLimit(false)
@@ -115,54 +239,43 @@ func (a *App) runProgramJobs(ctx context.Context, jobs []ProgJob) {
 		jl := func(t string) { lines = append(lines, trunc(t, 300)); a.logLine(jid, t) }
 		it := j.Item
 		title, mark, target := "Обновление", "⬆", it.Available
-		cmd := upgradeCmd(it)
 		if j.Action == "rollback" {
 			title, mark, target = "Откат", "↩", j.Version
-			cmd = rollbackCmd(it, j.Version)
-		}
-		if demoMode {
-			cmd = demoCmd(it)
 		}
 		a.setProgress(n, total, fmt.Sprintf("%s %d/%d: %s", title, n+1, total, it.Name))
 		jl(fmt.Sprintf("%s %s → %s", mark, it.Name, target))
-		ok := false
-		if cmd == nil {
-			jl("⚠ " + it.Name + ": действие не поддерживается для этого источника")
-		} else {
-			if j.Close {
-				if pids := a.pidsFor(it); len(pids) > 0 {
-					jl("⏹ Закрываю запущенные процессы: " + it.Name)
-					closeProcesses(ctx, pids, jl)
-				}
-			}
-			res := streamCmd(ctx, cmd, jl, RunOpts{IdleLimit: idle, Sample: defaultSampler, SampleEvery: sampleEvery()})
-			switch {
-			case res.Cancelled:
-				jl("⏹ Остановлено пользователем")
-				cancelled = true
-			case res.OK():
-				ok = true
-				jl("   ✔ готово")
-			case res.Idle:
-				jl("   ⚠ установка прервана: нет активности — вероятно, установщик завис. Закройте программу и повторите.")
-			case res.Err != nil:
-				jl("   ⚠ не удалось запустить: " + res.Err.Error())
-			default:
-				h, known := wingetHints[uint32(res.Code)]
-				if !known {
-					h = "попробуйте повторить или запустите программу от администратора"
-				}
-				jl(fmt.Sprintf("   ⚠ код 0x%x: %s", uint32(res.Code), h))
+		if j.Close {
+			if pids := a.pidsFor(it); len(pids) > 0 {
+				jl("⏹ Закрываю запущенные процессы: " + it.Name)
+				closeProcesses(ctx, pids, jl)
 			}
 		}
-		if cancelled {
+		var out outcome
+		if j.Action == "rollback" {
+			cmd := rollbackCmd(it, j.Version)
+			if demoMode {
+				cmd = demoStepCmd(it, "upgrade")
+			}
+			if cmd == nil {
+				jl("⚠ " + it.Name + ": действие не поддерживается для этого источника")
+				out = outcome{Reason: "error"}
+			} else {
+				out = judge(streamCmd(ctx, cmd, jl, RunOpts{IdleLimit: idle, Sample: defaultSampler, SampleEvery: sampleEvery()}), jl, lines)
+			}
+		} else {
+			out = a.updateProgram(ctx, it, idle, jl, &lines)
+		}
+		if out.Cancelled {
+			cancelled = true
 			break
 		}
-		if ok {
+		if out.OK {
 			okN++
+		} else if j.Action == "update" {
+			a.markFailed(it, out.Reason, out.Code)
 		}
 		a.addHistory(HistEntry{Time: time.Now().Format("02.01.2006 15:04"), Name: it.Name, ID: it.ID, Source: it.Source,
-			Action: j.Action, From: it.Version, To: target, OK: ok, Kind: "program", JID: jid, Log: lines})
+			Action: j.Action, From: it.Version, To: target, OK: out.OK, Kind: "program", JID: jid, Log: lines})
 	}
 	a.setProgress(total, total, "Завершено")
 	msg := fmt.Sprintf("ЗАВЕРШЕНО — УСПЕШНО %d ИЗ %d", okN, total)

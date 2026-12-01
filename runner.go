@@ -161,7 +161,7 @@ loop:
 			if o.Sample != nil && now.Sub(lastSample) >= o.SampleEvery {
 				lastSample = now
 				cpu, io := o.Sample(pid)
-				if haveBase && (absDiff(cpu, prevCPU) >= 50 || absDiff(io, prevIO) >= 64*1024) {
+				if haveBase && (absDiff(cpu, prevCPU) >= 50 || absDiff(io, prevIO) >= 8*1024) {
 					lastAct, warned = now, false
 				}
 				prevCPU, prevIO, haveBase = cpu, io, true

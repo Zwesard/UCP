@@ -20,7 +20,7 @@ function toast(text, bad) {
 }
 
 /* ---------------------------------------------------------------- состояние */
-let S = null, tab = 'programs', prevTask = null, scanTimer = null;
+let S = null, tab = 'programs', prevTask = null, scanTimer = null, prevFailed = new Set();
 const U = {
   programs: { sort: null, dir: 1, checked: new Set(), sel: new Set(), anchor: null, q: '', view: 'all', src: 'all' },
   drivers: { sort: null, dir: 1, checked: new Set(), sel: new Set(), anchor: null, q: '', view: 'all' },
@@ -36,6 +36,7 @@ const fmtBytes = n => !n ? '—' : n > 1 << 30 ? (n / (1 << 30)).toFixed(1) + ' 
 
 function statusPill(x, drv) {
   const e = eff(x);
+  if (!drv && x.failed && e === 'update') return '<span class="pill manual">ОБНОВИТЬ ВРУЧНУЮ</span>';
   if (e === 'pinned') return `<span class="pill pinned">${drv ? 'НЕ ОБНОВЛЯТЬ' : 'ЗАКРЕПЛЕНА'}</span>` + (x.status === 'update' ? ` <span class="muted">(есть ${esc(x.available)})</span>` : '');
   if (e === 'update') return '<span class="pill update">ЕСТЬ ОБНОВЛЕНИЕ</span>';
   if (e === 'ok') return `<span class="pill ok">${drv ? 'ОБНОВЛЕНИЙ НЕТ' : 'АКТУАЛЬНА'}</span>`;
@@ -105,7 +106,8 @@ function renderHero() {
   let tiles, meta;
   if (tab === 'programs') {
     tiles = [['Программ', P.length, ''], ['Есть обновления', cnt(P), cnt(P) ? 'hot' : ''], ['Закреплено', P.filter(x => x.pinned).length, 'pin']];
-    meta = `Программ: ${P.length}  ·  обновлений: ${cnt(P)}  ·  последняя проверка: ${S.cache_time || '—'}`;
+    const man = P.filter(x => x.updatable && x.failed).length;
+    meta = `Программ: ${P.length}  ·  обновлений: ${cnt(P)}` + (man ? `  ·  вручную: ${man}` : '') + `  ·  последняя проверка: ${S.cache_time || '—'}`;
   } else if (tab === 'drivers') {
     tiles = [['Драйверов', D.length, ''], ['Есть обновления', cnt(D), cnt(D) ? 'hot' : ''], ['Не обновлять', D.filter(x => x.pinned).length, 'pin']];
     meta = `Драйверов: ${D.length}  ·  обновлений: ${cnt(D)}  ·  источник: Центр обновления Windows (WHQL)  ·  проверка: ${S.drv_cache_time || '—'}`;
@@ -156,7 +158,7 @@ function rowHtml(x, u) {
   }
   const e = eff(x), sel = u.sel.has(x.key), on = u.checked.has(x.key);
   const cb = x.updatable ? `<span class="cb ${on ? 'on' : ''}"></span>` : '';
-  const cls = `s-${e} ${tab === 'drivers' ? 'r-' + x.risk : ''} ${sel ? 'sel' : ''}`;
+  const cls = `s-${e} ${tab === 'drivers' ? 'r-' + x.risk : ''} ${x.failed ? 's-failed' : ''} ${sel ? 'sel' : ''}`;
   if (tab === 'programs')
     return `<tr data-key="${x.key}" class="${cls}"><td class="chk">${cb}</td><td title="${esc(x.name)}">${esc(x.name)}</td><td class="muted">${esc(x.version)}</td>` +
       `<td class="avail">${esc(x.available)}</td><td>${x.source ? `<span class="pill src">${esc(SRC_RU[x.source])}</span>` : '<span class="dim">—</span>'}</td><td>${statusPill(x)}</td></tr>`;
@@ -186,11 +188,12 @@ function renderDetails() {
     else if (tab === 'programs') {
       const cmd = x.updatable ? ({ winget: 'winget upgrade --id ' + x.id, msstore: 'winget upgrade --id ' + x.id + ' --source msstore', choco: 'choco upgrade ' + x.id, scoop: 'scoop update ' + x.id }[x.source] || '') : '';
       let note = x.pinned ? 'Версия закреплена: программа пропускается при обновлении, пока вы не снимете закрепление.'
-        : x.status === 'update' ? 'Доступна новая версия. Отметьте программу ☑ и нажмите «Обновить отмеченные».' + (cmd ? `<br><span class="muted">Команда: ${esc(cmd)}</span>` : '')
+        : x.failed && x.status === 'update' ? `<b style="color:var(--risk-mid)">Автоматическое обновление не удалось.</b><br>${esc(FAIL_TXT[x.failed] || FAIL_TXT.error)}${x.fail_code ? ' <span class="muted">(код ' + esc(x.fail_code) + ')</span>' : ''}<br><span class="muted">Программа уже пробовала: обновление «на месте» → установку поверх (winget install) → другие источники.</span><br>Что делать: <button class="linkbtn" data-act="pweb" data-free="1">🌐 найти установщик</button> · <button class="linkbtn" data-act="pretry">↻ повторить попытку</button>`
+        : x.status === 'update' ? 'Доступна новая версия. Отметьте программу ☑ и нажмите «Обновить отмеченные».' + (cmd ? `<br><span class="muted">Команда: ${esc(cmd)}</span>` : '') + (x.alts && x.alts.length ? `<br><span class="muted">Запасные источники: ${esc(x.alts.map(a => SRC_RU[a.source] + ' ' + a.available).join(', '))}</span>` : '')
           : x.status === 'ok' ? 'Установлена актуальная версия.' : 'Программа не найдена в winget / Chocolatey / Scoop — автоматически проверить обновления нельзя.';
       html = `<div class="d-head"><span class="d-title">${esc(x.name)}</span>${statusPill(x)}${x.source ? `<span class="pill src">${esc(SRC_RU[x.source])}</span>` : ''}</div><div class="d-grid">` +
         card('ХАРАКТЕРИСТИКИ', kv([['Издатель', esc(x.publisher)], ['Источник', esc(SRC_RU[x.source])], ['ID пакета', esc(x.id)], ['Папка', esc(x.location)]])) +
-        card('ВЕРСИИ', kv([['Установлена', esc(x.version)], ['Доступна', x.available ? `<span class="avail">${esc(x.available)}</span>` : ''], ['Закрепление', x.pinned ? 'Да' : 'Нет']])) +
+        card('ВЕРСИИ', kv([['Установлена', esc(x.version)], ['Доступна', x.available ? `<span class="avail">${esc(x.available)}</span>` : ''], ['Закрепление', x.pinned ? 'Да' : 'Нет'], ['Др. источники', x.alts && x.alts.length ? esc(x.alts.map(a => SRC_RU[a.source]).join(', ')) : undefined]])) +
         card('ОПИСАНИЕ', `<div class="advice">${note}</div>`) + '</div>';
     } else {
       const adv = ADVICE[(x.cls || '').toLowerCase()] || ADVICE_DEFAULT;
@@ -206,6 +209,11 @@ function renderDetails() {
   el.innerHTML = html;
 }
 
+const FAIL_TXT = {
+  not_applicable: 'winget нашёл новую версию, но её установщик не подходит к вашей установке (другой тип установщика или установка «для всех пользователей»).',
+  hang: 'Установка зависла и была остановлена: не было ни вывода, ни нагрузки на процессор и диск.',
+  error: 'Установщик завершился с ошибкой — подробности в журнале.',
+};
 const ADVICE = {
   display: 'Видеодрайвер. Центр обновления ставит проверенные, но часто более старые версии; самые свежие (для игр и приложений) выходят у NVIDIA / AMD / Intel. Если всё работает, обновлять необязательно.',
   net: 'Сетевой драйвер. Перед обновлением убедитесь, что есть запасной способ выйти в интернет. Если сеть работает стабильно — лучше не трогать.',
@@ -319,6 +327,7 @@ $('#grid').addEventListener('contextmenu', e => {
   const busy = !!(S && S.task), x = tab === 'history' ? S.history.find(h => h.index === u.sel) : items().find(y => y.key === key);
   let m = [];
   if (tab === 'programs') m = [['⬆ Обновить', 'ctx-upd', !busy && x.updatable], ['↩ Откат…', 'ctx-rb', !busy], ['📌 Закрепить / открепить версию', 'ctx-pin', !busy], null,
+    ['🌐 Найти установщик', 'ctx-pweb', true], ['↻ Повторить попытку (сбросить пометку)', 'ctx-pretry', !!x.failed], null,
     ['Копировать название', 'ctx-copy', true], ['Открыть папку программы', 'ctx-folder', !!x.location]];
   else if (tab === 'drivers') m = [['⬆ Обновить', 'ctx-upd', !busy && x.updatable], ['↩ Откат…', 'ctx-rb', !busy], ['📌 Не обновлять / вернуть', 'ctx-pin', !busy], null,
     ['🌐 Сайт производителя', 'ctx-web', true], ['Копировать название', 'ctx-copy', true]];
@@ -337,6 +346,7 @@ ctx.addEventListener('click', e => {
     'ctx-rb': () => (tab === 'programs' ? rollbackProgram() : rollbackDriver()), 'ctx-pin': () => pinSelected(),
     'ctx-copy': () => { const x = one(); if (x) navigator.clipboard.writeText(x.name); toast('Название скопировано'); },
     'ctx-folder': () => { const x = one(); if (x) act('/api/programs/open_folder', { key: x.key }); },
+    'ctx-pweb': () => ACTIONS.pweb(), 'ctx-pretry': () => ACTIONS.pretry(),
     'ctx-web': () => vendor(), 'ctx-log': () => { const h = one(); if (h) showHistoryLog(h); }, 'ctx-hrb': () => historyRollback(),
   })[c]();
 });
@@ -590,7 +600,13 @@ $('#btn-help').onclick = () => modal({ title: 'Справка', body: `<pre>${es
 const ACTIONS = {
   scan: () => act('/api/scan/' + tab),
   upd: () => (tab === 'programs' ? updatePrograms(targets()) : updateDrivers(targets())),
-  all: () => updatePrograms(S.programs.filter(p => p.updatable)),
+  all: () => {
+    const l = S.programs.filter(p => p.updatable && !p.failed), skipped = S.programs.filter(p => p.updatable && p.failed).length;
+    if (skipped) toast(`Пропущено программ с прошлой неудачной попыткой: ${skipped}. Отметьте их вручную, если хотите повторить.`);
+    updatePrograms(l);
+  },
+  pweb: async () => { const p = targets()[0] || S.programs.find(x => x.key === U.programs.anchor); if (!p) return toast('Выберите программу в таблице'); const r = await act('/api/programs/web', { key: p.key }); if (r) toast('Открываю поиск установщика'); },
+  pretry: () => { const keys = [...U.programs.sel]; if (keys.length) act('/api/programs/clear_failed', { keys }).then(() => toast('Пометка снята — программа снова попадёт в «Обновить все»')); },
   rec: () => { const skip = S.settings.drivers.skip_high_risk, l = S.drivers.filter(d => d.updatable && !(skip && d.risk === 'high')); l.length ? updateDrivers(l) : toast('Нет рекомендуемых обновлений. Критичные (красные) отмечайте вручную.'); },
   rb: () => (tab === 'programs' ? rollbackProgram() : rollbackDriver()), pin: pinSelected, web: vendor, bak: () => act('/api/drivers/backup_all'),
   safety: () => openSettings(true), hrb: historyRollback,
@@ -622,6 +638,10 @@ async function refresh() {
     if (t === 'scan_drivers') { U.drivers.sort = null; U.drivers.checked = new Set([...U.drivers.checked].filter(k => S.drivers.some(p => p.key === k && p.updatable))); $('#table-pane').scrollTop = 0; }
   }
   prevTask = S.task;
+  // программа, у которой только что не удалось обновление, перестаёт быть отмеченной (чтобы не повторять попытку молча)
+  const nowFailed = new Set(S.programs.filter(p => p.failed).map(p => p.key));
+  nowFailed.forEach(k => { if (!prevFailed.has(k)) U.programs.checked.delete(k); });
+  prevFailed = nowFailed;
   renderAll();
 }
 function connect() {

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"strconv"
 	"strings"
 	"time"
 )
@@ -14,14 +15,29 @@ func sampleEvery() time.Duration {
 	return 5 * time.Second
 }
 
-func demoCmd(p Program) []string {
-	switch {
-	case strings.Contains(p.Name, "Hang"):
-		return []string{"sh", "-c", "echo 'Starting package install...'; sleep 600"}
-	case strings.Contains(p.Name, "Fail"):
-		return []string{"sh", "-c", "echo 'Found package'; sleep 0.5; echo 'Installer failed with exit code: 1603'; exit 1"}
+func demoStepCmd(p Program, step string) []string {
+	out := func(lines string, code int) []string {
+		return []string{"sh", "-c", lines + "; exit " + strconv.Itoa(code)}
 	}
-	return []string{"sh", "-c", "echo 'Found " + p.Name + "'; sleep 0.4; echo 'Downloading...'; sleep 0.4; echo 'Starting package install...'; sleep 0.8; echo 'Successfully installed'"}
+	const notApplicable = "echo 'Применимые обновления не найдены.'; echo 'В настроенном источнике доступна более новая версия пакета, но она не применяется к системе или требованиям.'"
+	n := p.Name
+	switch {
+	case strings.Contains(n, "Hang"):
+		return out("echo 'Скачивание https://nodejs.org/dist/v26/node-x64.msi'; sleep 600", 0)
+	case strings.Contains(n, "Failing"):
+		return out("echo 'Found package'; sleep 0.5; echo 'Installer failed with exit code: 1603'", 1)
+	case strings.Contains(n, "NotApplicable"): // upgrade не применим, установка поверх — успешна
+		if step == "upgrade" {
+			return out(notApplicable, 43)
+		}
+	case strings.Contains(n, "Stubborn"): // не помогает ни установка поверх; выручает другой источник (Chocolatey)
+		if p.Source != "choco" {
+			return out(notApplicable, 43)
+		}
+	case strings.Contains(n, "Dead End"):
+		return out(notApplicable, 43)
+	}
+	return out("echo 'Found "+n+"'; sleep 0.4; echo 'Downloading...'; sleep 0.4; echo 'Starting package install...'; sleep 0.8; echo 'Successfully installed'", 0)
 }
 
 func demoDriverCmd(d Driver) []string {
@@ -30,6 +46,8 @@ func demoDriverCmd(d Driver) []string {
 	}
 	return []string{"sh", "-c", "echo 'Пакет: " + d.Title + "'; echo 'Загрузка драйвера...'; sleep 0.4; echo 'Загрузка: 50%'; sleep 0.4; echo 'Установка драйвера...'; sleep 0.5; echo 'RESULT:2 REBOOT:True HRESULT:0x00000000'"}
 }
+
+func withAlt(p Program, a Alt) Program { p.Alts = []Alt{a}; return p }
 
 func demoData() ([]Program, []Driver, []HistEntry) {
 	p := func(n, v, av, id, src, st string) Program {
@@ -41,6 +59,9 @@ func demoData() ([]Program, []Driver, []HistEntry) {
 		p("Google Chrome", "120.0", "121.0", "googlechrome", "choco", "update"),
 		p("Hanging App", "1.0", "2.0", "Demo.Hang", "winget", "update"),
 		p("Failing App", "3.1", "3.2", "Demo.Fail", "winget", "update"),
+		p("NotApplicable App", "2.0", "2.1", "Demo.NotApplicable", "winget", "update"),
+		withAlt(p("Stubborn App", "7.0", "7.5", "Demo.Stubborn", "winget", "update"), Alt{"choco", "stubborn", "7.5"}),
+		p("Dead End", "1.1", "1.2", "Demo.DeadEnd", "winget", "update"),
 		p("Telegram Desktop", "4.0", "5.0", "9NZTWSQNTD0S", "msstore", "update"),
 		p("Notepad++", "8.6", "", "Notepad++.Notepad++", "winget", "ok"),
 		p("VLC media player", "3.0.18", "", "vlc", "choco", "ok"),
@@ -74,6 +95,7 @@ func demoData() ([]Program, []Driver, []HistEntry) {
 
 func (a *App) enableDemo() {
 	demoMode = true
+	notApplicableCodes[43] = true // в демо «не применимо» эмулируется кодом выхода 43
 	p, d, h := demoData()
 	a.mu.Lock()
 	a.programs, a.drivers, a.set.History = p, d, h

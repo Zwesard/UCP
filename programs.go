@@ -28,6 +28,14 @@ type Program struct {
 	Source    string `json:"source"`
 	Status    string `json:"status"` // update | ok | unknown
 	Location  string `json:"location"`
+	Alts      []Alt  `json:"alts,omitempty"` // другие менеджеры, где тоже найдена эта программа с обновлением
+}
+
+// Alt — запасной источник обновления той же программы.
+type Alt struct {
+	Source    string `json:"source"`
+	ID        string `json:"id"`
+	Available string `json:"available"`
 }
 
 func (p Program) Key() string { return norm(p.Name) }
@@ -290,6 +298,14 @@ func scanPrograms(sources map[string]bool, log func(string), d *Diag) []Program 
 				break
 			}
 		}
+		if it.Status == "update" { // та же программа в других менеджерах — запасные источники
+			for _, grp := range []string{"winget", "choco", "scoop"} {
+				if up, ok := ups[grp].match(nm); ok && (up.Source != it.Source || up.ID != it.ID) {
+					it.Alts = append(it.Alts, Alt{up.Source, up.ID, up.Available})
+					used[[2]string{up.Source, up.ID}] = true
+				}
+			}
+		}
 		items = append(items, it)
 	}
 	seen := map[string]bool{}
@@ -338,6 +354,21 @@ func upgradeCmd(p Program) []string {
 		return scoopPS("update " + p.ID)
 	}
 	return nil
+}
+
+// installCmd — «установка поверх»: обходной путь, когда winget upgrade отвечает «обновление не применимо».
+func installCmd(p Program, force bool) []string {
+	if p.Source != "winget" && p.Source != "msstore" {
+		return nil
+	}
+	c := append([]string{"winget", "install", "--id", p.ID, "--exact"}, wgPkg...)
+	if p.Source == "msstore" {
+		c = append(c, "--source", "msstore")
+	}
+	if force {
+		c = append(c, "--force")
+	}
+	return c
 }
 
 func rollbackCmd(p Program, ver string) []string {

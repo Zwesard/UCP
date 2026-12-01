@@ -10,6 +10,7 @@ import (
 	"math"
 	"net"
 	"net/http"
+	neturl "net/url"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -113,6 +114,13 @@ func (s *Server) routes() {
 	m.HandleFunc("GET /api/programs/versions", g(s.versions))
 	m.HandleFunc("POST /api/programs/pin", g(s.pin("programs")))
 	m.HandleFunc("POST /api/programs/open_folder", g(s.openFolder))
+	m.HandleFunc("POST /api/programs/web", g(s.programWeb))
+	m.HandleFunc("POST /api/programs/clear_failed", g(func(w http.ResponseWriter, r *http.Request) {
+		var req keysReq
+		readBody(r, &req)
+		s.app.clearFailed(req.Keys)
+		okJSON(w, nil)
+	}))
 	m.HandleFunc("POST /api/drivers/update", g(s.driversUpdate))
 	m.HandleFunc("POST /api/drivers/rollback", g(s.driversRollback))
 	m.HandleFunc("POST /api/drivers/pin", g(s.pin("drivers")))
@@ -568,4 +576,23 @@ func (s *Server) uiSizes(w http.ResponseWriter, r *http.Request) {
 	a.save()
 	a.mu.Unlock() // состояние не рассылаем: размеры не должны перерисовывать интерфейс
 	okJSON(w, nil)
+}
+
+// programWeb открывает поиск установщика программы (когда автоматическое обновление не удалось).
+func (s *Server) programWeb(w http.ResponseWriter, r *http.Request) {
+	var req keysReq
+	readBody(r, &req)
+	s.app.mu.Lock()
+	p, ok := s.app.findProgram(req.Key)
+	s.app.mu.Unlock()
+	if !ok {
+		fail(w, 404, "программа не найдена")
+		return
+	}
+	target := "https://www.bing.com/search?q=" + neturl.QueryEscape(p.Name+" скачать последняя версия")
+	s.app.globalLog("🌐 Открываю поиск установщика: " + p.Name)
+	if !demoMode {
+		_ = openTarget(target)
+	}
+	okJSON(w, map[string]any{"url": target})
 }
