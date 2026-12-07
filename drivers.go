@@ -29,8 +29,19 @@ type Driver struct {
 	Title        string `json:"title"`
 	Size         int64  `json:"size"`
 	Reboot       bool   `json:"reboot"`
-	Status       string `json:"status"` // update | ok
+	Status       string `json:"status"` // update | ok | missing (нет драйвера)
 	Risk         string `json:"risk"`   // low | mid | high
+
+	// Устройства без драйвера (код ошибки в Диспетчере устройств).
+	Missing     bool     `json:"missing,omitempty"`
+	Problem     int      `json:"problem,omitempty"`
+	ProblemText string   `json:"problem_text,omitempty"`
+	HWIDs       []string `json:"hwids,omitempty"`
+	Bus         string   `json:"bus,omitempty"`
+	Ven         string   `json:"ven,omitempty"`
+	Dev         string   `json:"dev,omitempty"`
+	Subsys      string   `json:"subsys,omitempty"`
+	VendorName  string   `json:"vendor_name,omitempty"`
 }
 
 func (d Driver) Key() string {
@@ -119,6 +130,182 @@ func isInbox(d Driver) bool {
 	c := strings.ToLower(d.Cls)
 	return strings.HasPrefix(strings.ToLower(d.Manufacturer), "microsoft") && !reOEM.MatchString(d.Inf) &&
 		c != "display" && c != "net" && c != "media" && c != "bluetooth"
+}
+
+// ------------------------------------------------- устройства без драйвера ---
+const missingPS = `
+$ErrorActionPreference = 'SilentlyContinue'
+$list = @()
+foreach ($d in (Get-CimInstance Win32_PnPEntity | Where-Object { $_.ConfigManagerErrorCode -ne 0 })) {
+  $list += [pscustomobject]@{
+    name = [string]$d.Name; manufacturer = [string]$d.Manufacturer; cls = [string]$d.PNPClass
+    device_id = [string]$d.PNPDeviceID; code = [int]$d.ConfigManagerErrorCode
+    hwids = @($d.HardWareID | ForEach-Object { [string]$_ })
+  }
+}
+ConvertTo-Json -InputObject @($list) -Compress -Depth 4
+`
+
+// problemTexts — расшифровка кодов ошибок Диспетчера устройств.
+var problemTexts = map[int]string{
+	1:  "Устройство настроено неправильно",
+	3:  "Драйвер повреждён или не хватает памяти",
+	10: "Устройство не удалось запустить",
+	14: "Для работы устройства нужна перезагрузка",
+	28: "Драйверы для устройства не установлены",
+	31: "Устройство работает неправильно (Windows не может загрузить драйвер)",
+	37: "Не удалось инициализировать драйвер устройства",
+	39: "Драйвер повреждён или отсутствует",
+	43: "Windows остановила устройство из-за сообщённых ошибок",
+	52: "Не удаётся проверить цифровую подпись драйвера",
+}
+
+// ignoreProblems: отключено пользователем (22), «устройство не найдено» (24) и «не подключено» (45) — это не потеря драйвера.
+var ignoreProblems = map[int]bool{22: true, 24: true, 45: true}
+
+func problemText(code int) string {
+	if t, ok := problemTexts[code]; ok {
+		return t
+	}
+	return fmt.Sprintf("Ошибка устройства (код %d)", code)
+}
+
+var pciVendors = map[string]string{
+	"8086": "Intel", "10DE": "NVIDIA", "1002": "AMD (ATI)", "1022": "AMD", "10EC": "Realtek", "168C": "Qualcomm Atheros",
+	"17CB": "Qualcomm", "14E4": "Broadcom", "14C3": "MediaTek", "1969": "Qualcomm Atheros", "144D": "Samsung",
+	"1B4B": "Marvell", "1B21": "ASMedia", "1912": "Renesas", "1106": "VIA", "15B7": "SanDisk", "1987": "Phison",
+	"1C5C": "SK hynix", "126F": "Silicon Motion", "1D6A": "Aquantia", "197B": "JMicron", "1217": "O2 Micro", "1B73": "Fresco Logic",
+}
+
+var usbVendors = map[string]string{
+	"0BDA": "Realtek", "8087": "Intel", "046D": "Logitech", "13D3": "IMC Networks", "04F2": "Chicony", "0CF3": "Qualcomm Atheros",
+	"0A5C": "Broadcom", "0E8D": "MediaTek", "0B05": "ASUS", "045E": "Microsoft", "05AC": "Apple", "04E8": "Samsung",
+	"0781": "SanDisk", "413C": "Dell", "03F0": "HP", "17EF": "Lenovo", "1532": "Razer", "04CA": "Lite-On", "0489": "Foxconn",
+}
+
+var (
+	reVenDev = regexp.MustCompile(`(?i)VEN_([0-9A-F]{4})&DEV_([0-9A-F]{4})`)
+	reVidPid = regexp.MustCompile(`(?i)VID_([0-9A-F]{4})&PID_([0-9A-F]{4})`)
+	reSubsys = regexp.MustCompile(`(?i)SUBSYS_([0-9A-F]{8})`)
+)
+
+// genericNames — безликие имена, под которыми Windows показывает устройства без драйвера.
+var genericNames = map[string]bool{
+	"unknown device": true, "неизвестное устройство": true, "pci device": true, "pci-устройство": true, "usb device": true,
+	"base system device": true, "базовое системное устройство": true, "unknown": true,
+}
+
+type hwInfo struct{ Bus, Ven, Dev, Subsys, Vendor string }
+
+// describeHWIDs распознаёт шину, производителя и устройство по ID оборудования (PCI\VEN_8086&DEV_A0E0, USB\VID_0BDA&PID_8153 …).
+func describeHWIDs(ids []string) hwInfo {
+	var h hwInfo
+	for _, id := range ids {
+		bus := strings.ToUpper(strings.SplitN(id, `\`, 2)[0])
+		if m := reVenDev.FindStringSubmatch(id); m != nil && (bus == "PCI" || bus == "HDAUDIO") {
+			h = hwInfo{Bus: bus, Ven: strings.ToUpper(m[1]), Dev: strings.ToUpper(m[2])}
+			if s := reSubsys.FindStringSubmatch(id); s != nil {
+				h.Subsys = strings.ToUpper(s[1])
+			}
+			h.Vendor = pciVendors[h.Ven]
+			return h
+		}
+		if m := reVidPid.FindStringSubmatch(id); m != nil && bus == "USB" {
+			h = hwInfo{Bus: bus, Ven: strings.ToUpper(m[1]), Dev: strings.ToUpper(m[2])}
+			h.Vendor = usbVendors[h.Ven]
+			return h
+		}
+		if h.Bus == "" && strings.Contains(id, `\`) {
+			h.Bus, h.Dev = bus, strings.SplitN(id, `\`, 2)[1]
+		}
+	}
+	return h
+}
+
+// shortHWID — удобный для поиска ID без «хвоста» (PCI\VEN_8086&DEV_A0E0&SUBSYS… → PCI\VEN_8086&DEV_A0E0).
+func shortHWID(ids []string) string {
+	for _, id := range ids {
+		up := strings.ToUpper(id)
+		if i := strings.Index(up, "&SUBSYS"); i > 0 {
+			return id[:i]
+		}
+		if i := strings.Index(up, "&REV"); i > 0 {
+			return id[:i]
+		}
+	}
+	if len(ids) > 0 {
+		return ids[0]
+	}
+	return ""
+}
+
+// hwLinks — ссылки для устройства без драйвера: поиск по ID оборудования, определение устройства, сайт производителя.
+func hwLinks(d Driver) (search, ids, vendorLabel, vendorURL string) {
+	q := d.Name
+	if id := shortHWID(d.HWIDs); id != "" {
+		q = `"` + id + `"`
+	}
+	search = "https://www.bing.com/search?q=" + url.QueryEscape(q+" driver")
+	if d.Ven != "" && d.Dev != "" {
+		switch d.Bus {
+		case "PCI", "HDAUDIO":
+			ids = "https://pci-ids.ucw.cz/read/PC/" + strings.ToLower(d.Ven) + "/" + strings.ToLower(d.Dev)
+		case "USB":
+			ids = "https://devicehunt.com/view/type/usb/vendor/" + d.Ven + "/device/" + d.Dev
+		}
+	}
+	if d.VendorName != "" {
+		vendorLabel, vendorURL = vendorLink(Driver{Manufacturer: d.VendorName, Name: d.VendorName})
+	}
+	return
+}
+
+func missingDevices(d *Diag) []Driver {
+	out := runText(d, psEnc(missingPS), 120*time.Second, "drv missing")
+	data, ok := parseJSONList(out)
+	if !ok {
+		d.err("не удалось прочитать список устройств без драйвера: " + d.head("drv missing"))
+		return nil
+	}
+	var res []Driver
+	for _, m := range data {
+		code := 0
+		if f, ok := m["code"].(float64); ok {
+			code = int(f)
+		}
+		if code == 0 || ignoreProblems[code] || str(m, "device_id") == "" {
+			continue
+		}
+		var ids []string
+		switch v := m["hwids"].(type) {
+		case []any:
+			for _, x := range v {
+				if s := strings.TrimSpace(fmt.Sprint(x)); s != "" {
+					ids = append(ids, s)
+				}
+			}
+		case string: // одно значение PowerShell может отдать строкой
+			if s := strings.TrimSpace(v); s != "" {
+				ids = []string{s}
+			}
+		}
+		info := describeHWIDs(ids)
+		name := str(m, "name")
+		if name == "" {
+			name = "Неизвестное устройство"
+		}
+		if info.Vendor != "" && genericNames[strings.ToLower(name)] { // безликое имя дополняем производителем и устройством по ID
+			name += " (" + info.Vendor + " " + info.Dev + ")"
+		}
+		hw := ""
+		if len(ids) > 0 {
+			hw = ids[0]
+		}
+		res = append(res, Driver{Name: name, Manufacturer: str(m, "manufacturer"), Cls: str(m, "cls"), HWID: hw, DeviceID: str(m, "device_id"),
+			Status: "missing", Missing: true, Problem: code, ProblemText: problemText(code), HWIDs: ids,
+			Bus: info.Bus, Ven: info.Ven, Dev: info.Dev, Subsys: info.Subsys, VendorName: info.Vendor, Risk: driverRisk(str(m, "cls"))})
+	}
+	return res
 }
 
 // --------------------------------------------------------- сценарии PowerShell ---
@@ -311,13 +498,14 @@ func driverUpdates(d *Diag, timeout time.Duration) ([]update, bool) {
 
 // scanDrivers возвращает список драйверов и признак доступности Центра обновления.
 func scanDrivers(log func(string), hideInbox bool, wuTimeout time.Duration, d *Diag) ([]Driver, bool) {
-	var inv []Driver
+	var inv, missing []Driver
 	var ups []update
 	var wuOK bool
 	var wg sync.WaitGroup
-	wg.Add(2)
+	wg.Add(3)
 	go func() { defer wg.Done(); inv = driverInventory(d) }()
 	go func() { defer wg.Done(); ups, wuOK = driverUpdates(d, wuTimeout) }()
+	go func() { defer wg.Done(); missing = missingDevices(d) }()
 	wg.Wait()
 	for _, e := range d.Errs {
 		log("   ⚠ " + e)
@@ -329,7 +517,7 @@ func scanDrivers(log func(string), hideInbox bool, wuTimeout time.Duration, d *D
 	if wuOK {
 		nUp = fmt.Sprint(len(ups))
 	}
-	log(fmt.Sprintf("   Драйверов в системе: %d; обновлений в Центре обновления: %s", len(inv), nUp))
+	log(fmt.Sprintf("   Драйверов в системе: %d; обновлений в Центре обновления: %s; устройств без драйвера: %d", len(inv), nUp, len(missing)))
 
 	byHW, byName := map[string]Driver{}, map[string]Driver{}
 	var hwOrder []string
@@ -343,6 +531,17 @@ func scanDrivers(log func(string), hideInbox bool, wuTimeout time.Duration, d *D
 		}
 		if _, dup := byName[norm(v.Name)]; !dup {
 			byName[norm(v.Name)] = v
+		}
+	}
+	missByHW := map[string]Driver{}
+	var missOrder []string
+	for _, m := range missing {
+		for _, id := range m.HWIDs {
+			k := strings.ToLower(id)
+			if _, dup := missByHW[k]; !dup {
+				missByHW[k] = m
+				missOrder = append(missOrder, k)
+			}
 		}
 	}
 	best := map[string]Driver{}
@@ -360,6 +559,17 @@ func scanDrivers(log func(string), hideInbox bool, wuTimeout time.Duration, d *D
 		}
 		if !found && u.Model != "" {
 			dev, found = byName[norm(u.Model)]
+		}
+		if !found && hw != "" { // драйвер для устройства, у которого драйвера нет
+			dev, found = missByHW[hw]
+			if !found {
+				for _, k := range missOrder {
+					if strings.HasPrefix(k, hw) || strings.HasPrefix(hw, k) {
+						dev, found = missByHW[k], true
+						break
+					}
+				}
+			}
 		}
 		base := dev
 		if !found {
@@ -394,6 +604,11 @@ func scanDrivers(log func(string), hideInbox bool, wuTimeout time.Duration, d *D
 		items = append(items, v)
 	}
 	sort.Slice(items, func(i, j int) bool { return strings.ToLower(items[i].Name) < strings.ToLower(items[j].Name) })
+	for _, v := range missing { // без драйвера и без подходящего обновления — показываем первыми
+		if !matched[v.Key()] {
+			items = append(items, v)
+		}
+	}
 	for _, v := range inv {
 		if matched[v.Key()] || (hideInbox && isInbox(v)) {
 			continue

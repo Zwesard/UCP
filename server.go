@@ -126,6 +126,8 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /api/drivers/pin", g(s.pin("drivers")))
 	m.HandleFunc("POST /api/drivers/backup_all", g(s.run(func(r *http.Request) error { return s.app.startBackupAll() })))
 	m.HandleFunc("POST /api/drivers/vendor", g(s.vendor))
+	m.HandleFunc("POST /api/drivers/open", g(s.driverOpen))
+	m.HandleFunc("POST /api/drivers/rescan_hw", g(s.run(func(r *http.Request) error { return s.app.startRescanHardware() })))
 	m.HandleFunc("POST /api/settings", g(s.settings))
 	m.HandleFunc("POST /api/ui", g(s.uiSizes))
 	m.HandleFunc("GET /api/history/log", g(s.historyLog))
@@ -485,6 +487,9 @@ func (s *Server) export(w http.ResponseWriter, r *http.Request) {
 			if _, pin := a.set.DrvPins[d.Key()]; pin {
 				st = "pinned"
 			}
+			if d.Status == "missing" {
+				st = "missing"
+			}
 			_ = cw.Write([]string{d.Name, d.Cls, d.Version, d.Date, d.Available, d.Risk, d.Manufacturer, d.Inf, st})
 		}
 	} else {
@@ -595,4 +600,51 @@ func (s *Server) programWeb(w http.ResponseWriter, r *http.Request) {
 		_ = openTarget(target)
 	}
 	okJSON(w, map[string]any{"url": target})
+}
+
+// driverOpen открывает ссылку для драйвера: search — поиск по ID оборудования, ids — определить устройство,
+// vendor — сайт производителя, wu — необязательные обновления в «Параметрах» Windows.
+func (s *Server) driverOpen(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Key  string `json:"key"`
+		Kind string `json:"kind"`
+	}
+	readBody(r, &req)
+	s.app.mu.Lock()
+	d, ok := s.app.findDriver(req.Key)
+	s.app.mu.Unlock()
+	if !ok {
+		fail(w, 404, "драйвер не найден")
+		return
+	}
+	var label, target string
+	switch req.Kind {
+	case "search":
+		label = "Поиск по ID оборудования"
+		target, _, _, _ = hwLinks(d)
+	case "ids":
+		label = "Определение устройства по ID"
+		_, target, _, _ = hwLinks(d)
+	case "vendor":
+		if d.Missing {
+			_, _, label, target = hwLinks(d)
+		}
+		if target == "" {
+			label, target = vendorLink(d)
+		}
+	case "wu":
+		label, target = "Необязательные обновления Windows", "ms-settings:windowsupdate-optionalupdates"
+	default:
+		fail(w, 400, "неизвестное действие")
+		return
+	}
+	if target == "" {
+		fail(w, 404, "для этого устройства ссылка недоступна (ID оборудования не распознан)")
+		return
+	}
+	s.app.globalLog("🌐 Открываю: " + label + " — " + target)
+	if !demoMode {
+		_ = openTarget(target)
+	}
+	okJSON(w, map[string]any{"label": label, "url": target})
 }

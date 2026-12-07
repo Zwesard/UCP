@@ -60,8 +60,21 @@ var invJSON = jm([]map[string]any{
 var upsJSON = jm([]map[string]any{
 	{"uid": g1, "title": "NVIDIA - Display - 31.0.15.5123", "model": "NVIDIA GeForce RTX 3060", "manufacturer": "NVIDIA", "provider": "NVIDIA", "cls": "Display", "hwid": `PCI\VEN_10DE&DEV_2503`, "date": "2024-06-01", "ver": "", "size": 700000000, "reboot": false},
 	{"uid": g2, "title": "Intel - System - 2400.1.2", "model": "Intel(R) Management Engine Interface", "manufacturer": "Intel", "provider": "Intel", "cls": "System", "hwid": `PCI\VEN_8086&DEV_A0E0`, "date": "2024-02-01", "ver": "", "size": 5000000, "reboot": true},
+	{"uid": g4, "title": "Intel - System - 1.2.3.4", "model": "Intel USB 3.1 Host", "manufacturer": "Intel", "provider": "Intel", "cls": "System", "hwid": `PCI\VEN_8086&DEV_9999`, "date": "2024-04-01", "ver": "", "size": 2000000, "reboot": false},
 	{"uid": g3, "title": "Realtek - Extension - 6.0.9", "model": "Realtek Audio Effects", "manufacturer": "Realtek", "provider": "Realtek", "cls": "Extension", "hwid": `HDAUDIO\FUNC_01`, "date": "2024-03-01", "ver": "", "size": 1000, "reboot": false},
 })
+
+var missJSON = jm([]map[string]any{
+	{"name": "Unknown device", "manufacturer": "", "cls": "", "device_id": `PCI\VEN_8086&DEV_9999&SUBSYS_72708086&REV_20\3&11583659&0&A0`, "code": 28,
+		"hwids": []string{`PCI\VEN_8086&DEV_9999&SUBSYS_72708086&REV_20`, `PCI\VEN_8086&DEV_9999&SUBSYS_72708086`, `PCI\VEN_8086&DEV_9999&CC_0C0330`, `PCI\VEN_8086&DEV_9999`}},
+	{"name": "Unknown USB Device (Device Descriptor Request Failed)", "manufacturer": "", "cls": "USB", "device_id": `USB\VID_0BDA&PID_8153\6&1A2B&0&3`, "code": 43,
+		"hwids": []string{`USB\VID_0BDA&PID_8153&REV_3000`, `USB\VID_0BDA&PID_8153`}},
+	{"name": "Отключённое устройство", "manufacturer": "X", "cls": "Net", "device_id": `PCI\VEN_10EC&DEV_8168\4&1`, "code": 22, "hwids": []string{`PCI\VEN_10EC&DEV_8168`}},
+	{"name": "Не подключено", "manufacturer": "X", "cls": "USB", "device_id": `USB\VID_046D&PID_C52B\5&2`, "code": 45, "hwids": []string{`USB\VID_046D&PID_C52B`}},
+	{"name": "Камера без драйвера", "manufacturer": "", "cls": "Camera", "device_id": `USB\VID_04F2&PID_B6C6\7&3`, "code": 10, "hwids": `USB\VID_04F2&PID_B6C6`},
+})
+
+const g4 = "dddddddd-2222-3333-4444-555555555555"
 
 func decodePS(cmd []string) string {
 	for i, a := range cmd {
@@ -98,6 +111,8 @@ func installFakes(t *testing.T) {
 	execText = func(ctx context.Context, cmd []string, to time.Duration) (string, error) {
 		ps, j := decodePS(cmd), strings.Join(cmd, " ")
 		switch {
+		case strings.Contains(ps, "Win32_PnPEntity"):
+			return missJSON, nil
 		case strings.Contains(ps, "Win32_PnPSignedDriver") && strings.Contains(ps, "ConvertTo-Json"):
 			return invJSON, nil
 		case strings.Contains(ps, "Type='Driver'"):
@@ -230,8 +245,8 @@ func TestScanDrivers(t *testing.T) {
 		t.Errorf("ошибка Центра обновления должна попадать в журнал: ok=%v logs=%v", ok2, logs)
 	}
 	for _, d := range bad {
-		if d.Status != "ok" {
-			t.Errorf("без данных от Центра обновления статус должен быть ok: %+v", d)
+		if d.Status != "ok" && d.Status != "missing" {
+			t.Errorf("без данных от Центра обновления статус должен быть ok или missing: %+v", d)
 		}
 	}
 	if len(bad) < 3 {
@@ -699,5 +714,195 @@ func TestFallbackChainDemo(t *testing.T) {
 	a.clearFailed([]string{key})
 	if _, bad := a.set.Failed[key]; bad {
 		t.Error("clearFailed")
+	}
+}
+
+// -------------------------------------------- устройства без драйвера ---
+func TestDescribeHWIDs(t *testing.T) {
+	cases := []struct {
+		ids                   []string
+		bus, ven, dev, vendor string
+	}{
+		{[]string{`PCI\VEN_8086&DEV_A0E0&SUBSYS_72708086&REV_20`, `PCI\VEN_8086&DEV_A0E0`}, "PCI", "8086", "A0E0", "Intel"},
+		{[]string{`USB\VID_0bda&PID_8153&REV_3000`}, "USB", "0BDA", "8153", "Realtek"},
+		{[]string{`HDAUDIO\FUNC_01&VEN_10EC&DEV_0256&SUBSYS_1`}, "HDAUDIO", "10EC", "0256", "Realtek"},
+		{[]string{`PCI\VEN_ABCD&DEV_0001`}, "PCI", "ABCD", "0001", ""},
+		{[]string{`ACPI\INT33A1`}, "ACPI", "", "INT33A1", ""},
+		{nil, "", "", "", ""},
+	}
+	for _, c := range cases {
+		h := describeHWIDs(c.ids)
+		if h.Bus != c.bus || h.Ven != c.ven || h.Dev != c.dev || h.Vendor != c.vendor {
+			t.Errorf("%v → %+v", c.ids, h)
+		}
+	}
+	if h := describeHWIDs([]string{`PCI\VEN_8086&DEV_A0E0&SUBSYS_72708086&REV_20`}); h.Subsys != "72708086" {
+		t.Errorf("subsys: %+v", h)
+	}
+	if shortHWID([]string{`PCI\VEN_8086&DEV_A0E0&SUBSYS_72708086&REV_20`}) != `PCI\VEN_8086&DEV_A0E0` {
+		t.Error("shortHWID")
+	}
+}
+
+func TestMissingDevicesParsedAndFiltered(t *testing.T) {
+	installFakes(t)
+	res := missingDevices(NewDiag())
+	by := map[string]Driver{}
+	for _, d := range res {
+		by[d.Name] = d
+	}
+	if len(res) != 3 {
+		t.Fatalf("ожидалось 3 устройства (отключённое и неподключённое — не в счёт): %d %v", len(res), res)
+	}
+	a := by["Unknown device (Intel 9999)"] // безымянное устройство получает понятное имя по ID
+	if !a.Missing || a.Status != "missing" || a.Problem != 28 || !strings.Contains(a.ProblemText, "не установлены") || a.Bus != "PCI" || a.VendorName != "Intel" || a.Subsys != "72708086" || len(a.HWIDs) != 4 {
+		t.Errorf("PCI-устройство: %+v", a)
+	}
+	b := by["Unknown USB Device (Device Descriptor Request Failed)"]
+	if b.Problem != 43 || b.Bus != "USB" || b.VendorName != "Realtek" || b.Dev != "8153" {
+		t.Errorf("USB-устройство: %+v", b)
+	}
+	c := by["Камера без драйвера"] // один ID пришёл строкой, а не массивом
+	if len(c.HWIDs) != 1 || c.Risk != "low" || c.Problem != 10 {
+		t.Errorf("камера: %+v", c)
+	}
+	if problemText(999) != "Ошибка устройства (код 999)" {
+		t.Error("неизвестный код")
+	}
+}
+
+func TestScanDriversMatchesMissingWithWindowsUpdate(t *testing.T) {
+	installFakes(t)
+	wuError.Store(false)
+	var logs []string
+	items, ok := scanDrivers(func(s string) { logs = append(logs, s) }, true, time.Second, NewDiag())
+	if !ok {
+		t.Fatal("Центр обновления должен быть доступен")
+	}
+	var found, nofound, cam Driver
+	for _, d := range items {
+		switch {
+		case strings.HasPrefix(d.Name, "Unknown device"):
+			found = d
+		case strings.HasPrefix(d.Name, "Unknown USB"):
+			nofound = d
+		case d.Name == "Камера без драйвера":
+			cam = d
+		}
+	}
+	if !found.Missing || found.Status != "update" || found.UID != g4 || found.Available != "1.2.3.4" || found.Problem != 28 || found.Bus != "PCI" {
+		t.Errorf("драйвер из Центра обновления для устройства без драйвера: %+v", found)
+	}
+	if !nofound.Missing || nofound.Status != "missing" || nofound.UID != "" || nofound.VendorName != "Realtek" {
+		t.Errorf("устройство, для которого драйвера нигде нет: %+v", nofound)
+	}
+	if cam.Status != "missing" {
+		t.Errorf("камера: %+v", cam)
+	}
+	count := 0
+	for _, d := range items {
+		if strings.HasPrefix(d.Name, "Unknown device") {
+			count++
+		}
+	}
+	if count != 1 {
+		t.Errorf("устройство не должно дублироваться: %d", count)
+	}
+	if !strings.Contains(strings.Join(logs, "\n"), "устройств без драйвера: 3") {
+		t.Errorf("в журнале должно быть число устройств без драйвера: %v", logs)
+	}
+	// без Центра обновления устройства без драйвера всё равно находятся
+	wuError.Store(true)
+	defer wuError.Store(false)
+	items, ok = scanDrivers(func(string) {}, true, time.Second, NewDiag())
+	n := 0
+	for _, d := range items {
+		if d.Status == "missing" {
+			n++
+		}
+	}
+	if ok || n != 3 {
+		t.Errorf("при недоступном Центре обновления: ok=%v без драйвера=%d", ok, n)
+	}
+}
+
+func TestHwLinks(t *testing.T) {
+	d := Driver{Name: "Unknown", HWIDs: []string{`PCI\VEN_8086&DEV_A0E0&SUBSYS_72708086&REV_20`}, Bus: "PCI", Ven: "8086", Dev: "A0E0", VendorName: "Intel"}
+	search, ids, vl, vu := hwLinks(d)
+	if !strings.Contains(search, "bing.com") || !strings.Contains(search, "VEN_8086%26DEV_A0E0") || strings.Contains(search, "SUBSYS") {
+		t.Errorf("поиск по ID без «хвоста»: %s", search)
+	}
+	if ids != "https://pci-ids.ucw.cz/read/PC/8086/a0e0" || vl == "" || vu == "" {
+		t.Errorf("ids=%s vendor=%s %s", ids, vl, vu)
+	}
+	u := Driver{Bus: "USB", Ven: "0BDA", Dev: "8153", HWIDs: []string{`USB\VID_0BDA&PID_8153`}}
+	if _, ids, _, vu := hwLinks(u); ids != "https://devicehunt.com/view/type/usb/vendor/0BDA/device/8153" || vu != "" {
+		t.Errorf("USB: %s %s", ids, vu)
+	}
+	if s, ids, _, _ := hwLinks(Driver{Name: "Нет ID"}); !strings.Contains(s, "bing.com") || ids != "" {
+		t.Errorf("без ID: %s %s", s, ids)
+	}
+}
+
+func TestDriverOpenEndpoint(t *testing.T) {
+	s, app := newTestServer(t)
+	demoMode = true // ссылки только возвращаются, браузер не запускается
+	defer func() { demoMode = false }()
+	m := Driver{Name: "Unknown (Intel A0E0)", DeviceID: `PCI\X\1`, Missing: true, Status: "missing", HWIDs: []string{`PCI\VEN_8086&DEV_A0E0`}, Bus: "PCI", Ven: "8086", Dev: "A0E0", VendorName: "Intel"}
+	app.drivers = []Driver{m, {Name: "Обычный драйвер", DeviceID: `PCI\Y\2`, Manufacturer: "NVIDIA", Status: "ok"}}
+	post := func(key, kind string) (int, string) {
+		w := call(s, "POST", "/api/drivers/open", "127.0.0.1:1", "tok123", `{"key":"`+key+`","kind":"`+kind+`"}`)
+		return w.Code, w.Body.String()
+	}
+	for kind, want := range map[string]string{"search": "bing.com", "ids": "pci-ids.ucw.cz", "vendor": "intel.com", "wu": "ms-settings:windowsupdate-optionalupdates"} {
+		if c, body := post(m.Key(), kind); c != 200 || !strings.Contains(body, want) {
+			t.Errorf("%s: %d %s", kind, c, body)
+		}
+	}
+	if c, _ := post(m.Key(), "format-c"); c != 400 {
+		t.Errorf("неизвестное действие: %d", c)
+	}
+	if c, _ := post("nope", "search"); c != 404 {
+		t.Errorf("неизвестный драйвер: %d", c)
+	}
+	if c, body := post(Driver{DeviceID: `PCI\Y\2`}.Key(), "vendor"); c != 200 || !strings.Contains(body, "nvidia.com") {
+		t.Errorf("обычный драйвер: %d %s", c, body)
+	}
+	if c, _ := post(Driver{DeviceID: `PCI\Y\2`}.Key(), "ids"); c != 404 {
+		t.Errorf("для устройства без распознанного ID ссылки «ids» нет: %d", c)
+	}
+}
+
+func TestInstalledDriverNoLongerMissing(t *testing.T) {
+	t.Setenv("UC_DATA_DIR", t.TempDir())
+	a := NewApp(dataDir())
+	a.drivers = []Driver{{Name: "Intel USB", DeviceID: `PCI\Z`, Missing: true, Problem: 28, ProblemText: "x", Status: "update", UID: g4, Available: "1.2.3.4"}}
+	a.addHistory(HistEntry{Name: "Intel USB", Kind: "driver", Action: "update", OK: true, To: "1.2.3.4", Extra: map[string]string{"device_id": `PCI\Z`}})
+	d := a.drivers[0]
+	if d.Missing || d.Problem != 0 || d.Status != "ok" || d.Version != "1.2.3.4" || d.UID != "" {
+		t.Errorf("после установки драйвера устройство не должно считаться «без драйвера»: %+v", d)
+	}
+}
+
+func TestRescanHardwareDemo(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("демо-команды используют sh")
+	}
+	t.Setenv("UC_DATA_DIR", t.TempDir())
+	a := NewApp(dataDir())
+	a.enableDemo()
+	defer func() { demoMode, scanDemo = false, false; delete(notApplicableCodes, 43) }()
+	if err := a.startRescanHardware(); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.startRescanHardware(); err == nil {
+		t.Error("вторая операция одновременно должна отклоняться")
+	}
+	time.Sleep(500 * time.Millisecond)
+	waitIdle(t, a, 15*time.Second)
+	time.Sleep(2 * time.Second) // после перечитывания автоматически идёт проверка драйверов
+	waitIdle(t, a, 15*time.Second)
+	if !strings.Contains(a.status.Text, "ГОТОВО") {
+		t.Errorf("после перечитывания должна пройти проверка драйверов: %q", a.status.Text)
 	}
 }

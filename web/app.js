@@ -26,7 +26,8 @@ const U = {
   drivers: { sort: null, dir: 1, checked: new Set(), sel: new Set(), anchor: null, q: '', view: 'all' },
   history: { sel: null, q: '' },
 };
-const ORD = { update: 0, pinned: 1, ok: 2, unknown: 3 };
+const ORD = { missing: -1, update: 0, pinned: 1, ok: 2, unknown: 3 };
+const ordKey = x => (x.missing && !x.pinned ? -1 : ORD[eff(x)]);   // устройства без драйвера — самыми первыми
 const RISK_ORD = { high: 0, mid: 1, low: 2 };
 const RISK_RU = { high: 'Высокий', mid: 'Средний', low: 'Низкий' };
 const SRC_RU = { winget: 'winget', msstore: 'Microsoft Store', choco: 'Chocolatey', scoop: 'Scoop', '': '—' };
@@ -36,6 +37,7 @@ const fmtBytes = n => !n ? '—' : n > 1 << 30 ? (n / (1 << 30)).toFixed(1) + ' 
 
 function statusPill(x, drv) {
   const e = eff(x);
+  if (drv && x.missing && !x.pinned) return x.status === 'update' ? '<span class="pill update">ДРАЙВЕР НАЙДЕН</span>' : '<span class="pill fail">НЕТ ДРАЙВЕРА</span>';
   if (!drv && x.failed && e === 'update') return '<span class="pill manual">ОБНОВИТЬ ВРУЧНУЮ</span>';
   if (e === 'pinned') return `<span class="pill pinned">${drv ? 'НЕ ОБНОВЛЯТЬ' : 'ЗАКРЕПЛЕНА'}</span>` + (x.status === 'update' ? ` <span class="muted">(есть ${esc(x.available)})</span>` : '');
   if (e === 'update') return '<span class="pill update">ЕСТЬ ОБНОВЛЕНИЕ</span>';
@@ -73,15 +75,16 @@ function rows() {
     if (u.view === 'pinned' && e !== 'pinned') return false;
     if (u.view === 'unknown' && e !== 'unknown') return false;
     if (u.view === 'high' && x.risk !== 'high') return false;
+    if (u.view === 'missing' && !x.missing) return false;
     if (tab === 'programs' && u.src !== 'all' && x.source !== u.src) return false;
     return true;
   });
   const key = {
     name: x => x.name.toLowerCase(), version: x => x.version, available: x => x.available, source: x => SRC_RU[x.source] || '',
-    status: x => ORD[eff(x)], cls: x => (x.cls || '').toLowerCase(), date: x => x.date, risk: x => RISK_ORD[x.risk],
+    status: x => ordKey(x), cls: x => (x.cls || '').toLowerCase(), date: x => x.date, risk: x => RISK_ORD[x.risk],
   };
   if (u.sort) { const f = key[u.sort]; list.sort((a, b) => (f(a) > f(b) ? 1 : f(a) < f(b) ? -1 : 0) * u.dir); }
-  else list.sort((a, b) => (ORD[eff(a)] - ORD[eff(b)]) || a.name.toLowerCase().localeCompare(b.name.toLowerCase()));  // сначала — что нужно обновить
+  else list.sort((a, b) => (ordKey(a) - ordKey(b)) || a.name.toLowerCase().localeCompare(b.name.toLowerCase()));  // сначала — что нужно обновить
   return list;
 }
 const keyOf = x => (tab === 'history' ? String(x.index) : x.key);
@@ -109,8 +112,9 @@ function renderHero() {
     const man = P.filter(x => x.updatable && x.failed).length;
     meta = `Программ: ${P.length}  ·  обновлений: ${cnt(P)}` + (man ? `  ·  вручную: ${man}` : '') + `  ·  последняя проверка: ${S.cache_time || '—'}`;
   } else if (tab === 'drivers') {
-    tiles = [['Драйверов', D.length, ''], ['Есть обновления', cnt(D), cnt(D) ? 'hot' : ''], ['Не обновлять', D.filter(x => x.pinned).length, 'pin']];
-    meta = `Драйверов: ${D.length}  ·  обновлений: ${cnt(D)}  ·  источник: Центр обновления Windows (WHQL)  ·  проверка: ${S.drv_cache_time || '—'}`;
+    const miss = D.filter(x => x.missing).length;
+    tiles = [['Драйверов', D.length, ''], ['Есть обновления', cnt(D), cnt(D) ? 'hot' : ''], ['Без драйвера', miss, miss ? 'bad' : '']];
+    meta = `Драйверов: ${D.length}  ·  обновлений: ${cnt(D)}  ·  без драйвера: ${miss}  ·  не обновлять: ${D.filter(x => x.pinned).length}  ·  источник: Центр обновления Windows (WHQL)  ·  проверка: ${S.drv_cache_time || '—'}`;
   } else {
     const ok = H.filter(h => h.ok).length;
     tiles = [['Записей', H.length, ''], ['Успешных', ok, 'hot'], ['Ошибок', H.length - ok, H.length - ok ? 'bad' : '']];
@@ -127,7 +131,7 @@ function renderBottom() {
   let text;
   if (S.task) text = p.text || S.task.title;
   else if (tab === 'programs') { const n = S.programs.filter(x => x.updatable).length; text = n ? `Найдено обновлений: ${n}. Отметьте нужные ☑ и нажмите «Обновить отмеченные».` : 'Обновлений не найдено.'; }
-  else if (tab === 'drivers') { const n = S.drivers.filter(x => x.updatable).length; text = !S.wu_ok ? 'Центр обновления Windows недоступен — подробности в журнале.' : n ? `Драйверов с обновлениями: ${n}. Критичные (красные) отмечайте вручную.` : 'Обновлений драйверов не найдено.'; }
+  else if (tab === 'drivers') { const n = S.drivers.filter(x => x.updatable).length, m = S.drivers.filter(x => x.missing).length; text = m ? `Устройств без драйвера: ${m}. Выберите устройство — в описании подсказки по поиску драйвера.` : !S.wu_ok ? 'Центр обновления Windows недоступен — подробности в журнале.' : n ? `Драйверов с обновлениями: ${n}. Критичные (красные) отмечайте вручную.` : 'Обновлений драйверов не найдено.'; }
   else text = 'Выберите запись, чтобы увидеть её лог; «Откатить» вернёт прежнюю версию.';
   $('#bstatus').textContent = text;
 }
@@ -158,7 +162,7 @@ function rowHtml(x, u) {
   }
   const e = eff(x), sel = u.sel.has(x.key), on = u.checked.has(x.key);
   const cb = x.updatable ? `<span class="cb ${on ? 'on' : ''}"></span>` : '';
-  const cls = `s-${e} ${tab === 'drivers' ? 'r-' + x.risk : ''} ${x.failed ? 's-failed' : ''} ${sel ? 'sel' : ''}`;
+  const cls = `s-${e} ${tab === 'drivers' ? 'r-' + x.risk : ''} ${x.failed ? 's-failed' : ''} ${x.missing ? 'm-miss' : ''} ${sel ? 'sel' : ''}`;
   if (tab === 'programs')
     return `<tr data-key="${x.key}" class="${cls}"><td class="chk">${cb}</td><td title="${esc(x.name)}">${esc(x.name)}</td><td class="muted">${esc(x.version)}</td>` +
       `<td class="avail">${esc(x.available)}</td><td>${x.source ? `<span class="pill src">${esc(SRC_RU[x.source])}</span>` : '<span class="dim">—</span>'}</td><td>${statusPill(x)}</td></tr>`;
@@ -195,6 +199,8 @@ function renderDetails() {
         card('ХАРАКТЕРИСТИКИ', kv([['Издатель', esc(x.publisher)], ['Источник', esc(SRC_RU[x.source])], ['ID пакета', esc(x.id)], ['Папка', esc(x.location)]])) +
         card('ВЕРСИИ', kv([['Установлена', esc(x.version)], ['Доступна', x.available ? `<span class="avail">${esc(x.available)}</span>` : ''], ['Закрепление', x.pinned ? 'Да' : 'Нет'], ['Др. источники', x.alts && x.alts.length ? esc(x.alts.map(a => SRC_RU[a.source]).join(', ')) : undefined]])) +
         card('ОПИСАНИЕ', `<div class="advice">${note}</div>`) + '</div>';
+    } else if (x.missing) {
+      html = missingDetails(x);
     } else {
       const adv = ADVICE[(x.cls || '').toLowerCase()] || ADVICE_DEFAULT;
       html = `<div class="d-head"><span class="d-title">${esc(x.name)}</span>${statusPill(x, true)}</div><div class="d-grid">` +
@@ -207,6 +213,26 @@ function renderDetails() {
     }
   }
   el.innerHTML = html;
+}
+
+function missingDetails(x) {
+  const found = x.status === 'update';
+  const ids = (x.hwids || []).slice(0, 3).map(i => `<div style="overflow-wrap:anywhere">${esc(i)}</div>`).join('');
+  const vendor = x.vendor_name ? `${esc(x.vendor_name)} <span class="muted">(${x.bus === 'USB' ? 'VID' : 'VEN'}_${esc(x.ven)})</span>` : (x.ven ? `<span class="muted">${x.bus === 'USB' ? 'VID' : 'VEN'}_${esc(x.ven)} — производитель не распознан</span>` : '');
+  const canIds = x.ven && x.dev && ['PCI', 'HDAUDIO', 'USB'].includes(x.bus);
+  const btn = (act, text, kind) => `<button class="neo mini" data-act="${act}" ${kind ? `data-kind="${kind}"` : ''} data-free="1">${text}</button>`;
+  const todo = found
+    ? `<div class="advice">✔ Драйвер найден в Центре обновления Windows:<br><span class="muted">${esc(x.title)}</span><br>Отметьте устройство ☑ и нажмите «Обновить отмеченные».</div>`
+    : `<div class="advice">Драйвер в Центре обновления не найден. Что можно сделать:</div><ol style="margin:6px 0 0;padding-left:18px;line-height:1.9">` +
+      `<li>${btn('drescan', '🔄 Перечитать оборудование')} <span class="muted">— вдруг драйвер уже есть в Windows</span></li>` +
+      `<li>${btn('dopen', '⚙ Необязательные обновления', 'wu')}</li>` +
+      `<li>${btn('dopen', '🔎 Поиск по ID оборудования', 'search')}${canIds ? ' ' + btn('dopen', '📖 Что это за устройство', 'ids') : ''}</li>` +
+      (x.vendor_name ? `<li>${btn('dopen', '🌐 Сайт производителя: ' + esc(x.vendor_name), 'vendor')}</li>` : '') + '</ol>';
+  return `<div class="d-head"><span class="d-title">${esc(x.name)}</span>${statusPill(x, true)}<span class="pill ${x.risk}"><span class="dot"></span>РИСК: ${RISK_RU[x.risk].toUpperCase()}</span></div><div class="d-grid">` +
+    card('ХАРАКТЕРИСТИКИ', kv([['Устройство', esc(x.name)], ['Класс', esc(x.cls) || '<span class="muted">не определён</span>'], ['Производитель', esc(x.manufacturer || x.vendor_name)],
+      ['Проблема', `<span style="color:var(--risk-high)">код ${x.problem}</span>: ${esc(x.problem_text)}`], ['ID устройства', esc(x.device_id)]])) +
+    card('РАСПОЗНАВАНИЕ ПО ID', kv([['Шина', esc(x.bus)], ['Производитель', vendor], [x.bus === 'USB' ? 'Устройство (PID)' : 'Устройство (DEV)', esc(x.dev)], ['Подсистема', esc(x.subsys)], ['ID оборудования', ids]])) +
+    card(found ? 'ДРАЙВЕР НАЙДЕН' : 'ЧТО ДЕЛАТЬ', todo) + '</div>';
 }
 
 const FAIL_TXT = {
@@ -239,10 +265,10 @@ function renderToolbar() {
     r += sel('f-view', 'ПОКАЗАТЬ', u.view, [['all', 'Все записи'], ['update', 'Только с обновлениями'], ['ok', 'Актуальные'], ['pinned', 'Закреплённые'], ['unknown', 'Нет в базах']]) +
       sel('f-src', 'ИСТОЧНИК', u.src, [['all', 'Все источники'], ['winget', 'winget'], ['msstore', 'Microsoft Store'], ['choco', 'Chocolatey'], ['scoop', 'Scoop']]);
   } else if (tab === 'drivers') {
-    l = B('scan', '🔍&nbsp; ПРОВЕРИТЬ ДРАЙВЕРЫ', { primary: 1 }) + B('upd', '⬆&nbsp; ОБНОВИТЬ ОТМЕЧЕННЫЕ') + B('rec', '⬆⬆&nbsp; ОБНОВИТЬ РЕКОМЕНДУЕМЫЕ') + '<span class="sep"></span>' +
-      B('rb', '↩&nbsp; ОТКАТ…') + B('pin', '📌&nbsp; НЕ ОБНОВЛЯТЬ') + '<span class="sep"></span>' + B('web', '🌐&nbsp; САЙТ ПРОИЗВОДИТЕЛЯ', { free: 1 }) +
-      B('bak', '💾&nbsp; КОПИЯ ДРАЙВЕРОВ') + B('safety', '🛡&nbsp; БЕЗОПАСНОСТЬ', { free: 1 });
-    r += sel('f-view', 'ПОКАЗАТЬ', u.view, [['all', 'Все записи'], ['update', 'Только с обновлениями'], ['pinned', 'Не обновлять'], ['high', 'Критичные (красные)']]);
+    l = B('scan', '🔍&nbsp; ПРОВЕРИТЬ', { primary: 1, title: 'Проверить драйверы (Центр обновления Windows, устройства без драйвера)' }) + B('upd', '⬆&nbsp; ОБНОВИТЬ ОТМЕЧЕННЫЕ') + B('rec', '⬆⬆&nbsp; РЕКОМЕНДУЕМЫЕ', { title: 'Обновить рекомендуемые (без критичных красных)' }) + '<span class="sep"></span>' +
+      B('rb', '↩&nbsp; ОТКАТ…') + B('pin', '📌&nbsp; НЕ ОБНОВЛЯТЬ') + '<span class="sep"></span>' + B('miss', '🔎&nbsp; НЕУСТАНОВЛЕННЫЕ', { title: 'Для неустановленных устройств: перечитать оборудование и найти драйверы' }) + B('web', '🌐&nbsp; САЙТ', { free: 1, title: 'Сайт производителя выбранного устройства' }) +
+      B('bak', '💾&nbsp; КОПИЯ', { title: 'Сохранить копию всех драйверов' }) + B('safety', '🛡', { free: 1, title: 'Безопасность и автоматизация драйверов' });
+    r += sel('f-view', 'ПОКАЗАТЬ', u.view, [['all', 'Все записи'], ['update', 'Только с обновлениями'], ['missing', 'Без драйвера'], ['pinned', 'Не обновлять'], ['high', 'Критичные (красные)']]);
   } else {
     l = B('hrb', '↩&nbsp; ОТКАТИТЬ ВЫБРАННОЕ', { primary: 1 }) + B('hlog', '📄&nbsp; ПОКАЗАТЬ ЛОГ', { free: 1 }) + '<span class="sep"></span>' + B('hclear', '🗑&nbsp; ОЧИСТИТЬ ИСТОРИЮ');
   }
@@ -330,7 +356,8 @@ $('#grid').addEventListener('contextmenu', e => {
     ['🌐 Найти установщик', 'ctx-pweb', true], ['↻ Повторить попытку (сбросить пометку)', 'ctx-pretry', !!x.failed], null,
     ['Копировать название', 'ctx-copy', true], ['Открыть папку программы', 'ctx-folder', !!x.location]];
   else if (tab === 'drivers') m = [['⬆ Обновить', 'ctx-upd', !busy && x.updatable], ['↩ Откат…', 'ctx-rb', !busy], ['📌 Не обновлять / вернуть', 'ctx-pin', !busy], null,
-    ['🌐 Сайт производителя', 'ctx-web', true], ['Копировать название', 'ctx-copy', true]];
+    ['🔎 Поиск по ID оборудования', 'ctx-dsearch', !!x.missing], ['🔄 Перечитать оборудование', 'ctx-drescan', !busy], ['🌐 Сайт производителя', 'ctx-web', true], null,
+    ['Копировать название', 'ctx-copy', true]];
   else m = [['📄 Показать лог', 'ctx-log', true], ['↩ Откатить', 'ctx-hrb', !busy && x && x.ok && x.action === 'update']];
   ctx.innerHTML = m.map(i => i ? `<div class="it ${i[2] ? '' : 'dis'}" data-c="${i[1]}">${i[0]}</div>` : '<div class="sp"></div>').join('');
   ctx.classList.remove('hidden');
@@ -346,6 +373,7 @@ ctx.addEventListener('click', e => {
     'ctx-rb': () => (tab === 'programs' ? rollbackProgram() : rollbackDriver()), 'ctx-pin': () => pinSelected(),
     'ctx-copy': () => { const x = one(); if (x) navigator.clipboard.writeText(x.name); toast('Название скопировано'); },
     'ctx-folder': () => { const x = one(); if (x) act('/api/programs/open_folder', { key: x.key }); },
+    'ctx-dsearch': () => ACTIONS.dopen({ dataset: { kind: 'search' } }), 'ctx-drescan': () => ACTIONS.drescan(),
     'ctx-pweb': () => ACTIONS.pweb(), 'ctx-pretry': () => ACTIONS.pretry(),
     'ctx-web': () => vendor(), 'ctx-log': () => { const h = one(); if (h) showHistoryLog(h); }, 'ctx-hrb': () => historyRollback(),
   })[c]();
@@ -589,7 +617,7 @@ const HELP = `КАК ПОЛЬЗОВАТЬСЯ
 
 ДРАЙВЕРА — проверка идёт через Центр обновления Windows (только подписанные драйверы WHQL). Перед установкой создаётся точка восстановления и копия текущего драйвера. Риск: низкий / средний / высокий (чипсет, система, накопители, прошивки). «Обновить рекомендуемые» высокий риск не трогает. Видеодрайверы обычно свежее на сайте производителя.
 
-ИСТОРИЯ И ОТКАТ — клик по записи показывает её лог в журнале и подсвечивает ошибку.
+УСТРОЙСТВА БЕЗ ДРАЙВЕРА — вкладка «Драйвера» показывает их первыми (красная плашка «НЕТ ДРАЙВЕРА»). Если драйвер есть в Центре обновления, он помечен «ДРАЙВЕР НАЙДЕН» и ставится как обычное обновление. Иначе в описании — распознавание производителя по ID, «Перечитать оборудование» (pnputil /scan-devices), поиск по ID, определение устройства и сайт производителя. Кнопка «🔎 Для неустановленных» перечитывает оборудование и включает фильтр «Без драйвера».\n\nИСТОРИЯ И ОТКАТ — клик по записи показывает её лог в журнале и подсвечивает ошибку.
 ЖУРНАЛ — потяните границу над ним, чтобы изменить высоту. Граница между таблицей и описанием тоже перетаскивается.
 
 Горячие клавиши: F5 — проверить · Ctrl+F — поиск · Ctrl+A — отметить все обновления · Пробел — отметить строку · ПКМ — меню.`;
@@ -605,6 +633,12 @@ const ACTIONS = {
     if (skipped) toast(`Пропущено программ с прошлой неудачной попыткой: ${skipped}. Отметьте их вручную, если хотите повторить.`);
     updatePrograms(l);
   },
+  miss: async () => { U.drivers.view = 'missing'; renderToolbar(); renderTable(); await act('/api/drivers/rescan_hw'); },
+  drescan: () => act('/api/drivers/rescan_hw'),
+  dopen: async b => {
+    const d = S.drivers.find(x => x.key === U.drivers.anchor) || targets()[0]; if (!d) return toast('Выберите устройство в таблице');
+    const r = await act('/api/drivers/open', { key: d.key, kind: b.dataset.kind }); if (r) toast('Открываю: ' + r.label);
+  },
   pweb: async () => { const p = targets()[0] || S.programs.find(x => x.key === U.programs.anchor); if (!p) return toast('Выберите программу в таблице'); const r = await act('/api/programs/web', { key: p.key }); if (r) toast('Открываю поиск установщика'); },
   pretry: () => { const keys = [...U.programs.sel]; if (keys.length) act('/api/programs/clear_failed', { keys }).then(() => toast('Пометка снята — программа снова попадёт в «Обновить все»')); },
   rec: () => { const skip = S.settings.drivers.skip_high_risk, l = S.drivers.filter(d => d.updatable && !(skip && d.risk === 'high')); l.length ? updateDrivers(l) : toast('Нет рекомендуемых обновлений. Критичные (красные) отмечайте вручную.'); },
@@ -614,7 +648,7 @@ const ACTIONS = {
   hclear: async () => { if (S.history.length && await modal({ title: 'Очистить историю?', body: '<p>Все записи истории будут удалены.</p>', buttons: [{ text: 'ОТМЕНА', value: null }, { text: 'ОЧИСТИТЬ', danger: 1, value: true }] })) act('/api/history/clear'); },
 };
 document.addEventListener('click', e => {
-  const b = e.target.closest('[data-act]'); if (b && !b.disabled) { const f = ACTIONS[b.dataset.act]; f && f(); }
+  const b = e.target.closest('[data-act]'); if (b && !b.disabled) { const f = ACTIONS[b.dataset.act]; f && f(b); }
   if (e.target.id === 'btn-admin') act('/api/restart_admin').then(r => r && toast('Перезапуск от имени администратора…'));
 });
 $('#btn-stop').onclick = () => act('/api/stop');

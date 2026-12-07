@@ -33,6 +33,14 @@ func TestSmokeRealSystem(t *testing.T) {
 	if len(inv) > 0 {
 		t.Logf("пример: %+v", inv[0])
 	}
+	d3 := NewDiag()
+	miss := missingDevices(d3)
+	t.Logf("устройств без драйвера: %d; ошибки: %v", len(miss), d3.Errs)
+	for i, m := range miss {
+		if i < 5 {
+			t.Logf("  без драйвера: %q класс=%q шина=%s %s_%s проблема=%d (%s) id=%q", m.Name, m.Cls, m.Bus, m.Ven, m.Dev, m.Problem, m.ProblemText, shortHWID(m.HWIDs))
+		}
+	}
 	d2 := NewDiag()
 	st = time.Now()
 	ups, ok := driverUpdates(d2, 150*time.Second)

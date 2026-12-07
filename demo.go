@@ -47,6 +47,18 @@ func demoDriverCmd(d Driver) []string {
 	return []string{"sh", "-c", "echo 'Пакет: " + d.Title + "'; echo 'Загрузка драйвера...'; sleep 0.4; echo 'Загрузка: 50%'; sleep 0.4; echo 'Установка драйвера...'; sleep 0.5; echo 'RESULT:2 REBOOT:True HRESULT:0x00000000'"}
 }
 
+func demoMissing(name, cls, hwid, uid, avail string) Driver {
+	ids := []string{hwid, strings.SplitN(hwid, "&SUBSYS", 2)[0]}
+	info := describeHWIDs(ids)
+	dd := Driver{Name: name, Cls: cls, HWID: hwid, HWIDs: ids, DeviceID: `DEMO\` + norm(name), Missing: true, Problem: 28, ProblemText: problemText(28),
+		Bus: info.Bus, Ven: info.Ven, Dev: info.Dev, Subsys: info.Subsys, VendorName: info.Vendor, Risk: driverRisk(cls), Status: "missing"}
+	if uid != "" {
+		dd.UID, dd.Available, dd.AvailDate, dd.Status = uid, avail, "2024-06-01", "update"
+		dd.Title, dd.Size = "Intel - System - "+avail, 5<<20
+	}
+	return dd
+}
+
 func withAlt(p Program, a Alt) Program { p.Alts = []Alt{a}; return p }
 
 func demoData() ([]Program, []Driver, []HistEntry) {
@@ -85,6 +97,8 @@ func demoData() ([]Program, []Driver, []HistEntry) {
 		dv("Intel Wi-Fi 6 AX201", "Net", "22.0.0.1", "", "", "oem7.inf", false),
 		dv("Samsung NVMe Controller", "SCSIAdapter", "3.0.0.1", "", "", "oem2.inf", false),
 		dv("USB Input Device", "HIDClass", "10.0.2", "", "", "input.inf", false),
+		demoMissing("Неизвестное устройство (Intel A0E0)", "System", `PCI\VEN_8086&DEV_A0E0&SUBSYS_72708086&REV_20`, "fedcba98-7654-3210-fedc-ba9876543210", "2400.1.2"),
+		demoMissing("Unknown USB Device (Device Descriptor Request Failed)", "", `USB\VID_0BDA&PID_8153&REV_3000`, "", ""),
 	}
 	hist := []HistEntry{{Time: "28.11.2026 21:10", Name: "VLC media player", ID: "vlc", Source: "choco", Action: "update", From: "3.0.17", To: "3.0.18", OK: true, Kind: "program", JID: "old1",
 		Log: []string{"⬆ VLC media player → 3.0.18", "   Downloading...", "   ✔ готово"}},

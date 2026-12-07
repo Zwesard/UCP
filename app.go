@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-var Version = "1.5.3"
+var Version = "1.5.4"
 
 const AppName = "Update Checker"
 
@@ -264,14 +264,24 @@ func (a *App) startScanDrivers() error {
 		a.set.DrvCache, a.set.DrvCacheTime = items, time.Now().Format("02.01.2006 15:04")
 		a.save()
 		_, n := a.countUpdates()
+		miss := 0
+		for _, d := range a.drivers {
+			if d.Missing { // и те, для которых драйвер уже найден, и те, для которых нет
+				miss++
+			}
+		}
 		a.mu.Unlock()
+		suffix := ""
+		if miss > 0 {
+			suffix = fmt.Sprintf("; БЕЗ ДРАЙВЕРА: %d", miss)
+		}
 		switch {
 		case !wuOK:
-			a.end("error", "ЦЕНТР ОБНОВЛЕНИЯ WINDOWS НЕДОСТУПЕН — СМ. ЖУРНАЛ")
+			a.end("error", "ЦЕНТР ОБНОВЛЕНИЯ WINDOWS НЕДОСТУПЕН — СМ. ЖУРНАЛ"+suffix)
 		case n > 0:
-			a.end("ok", fmt.Sprintf("ГОТОВО — ОБНОВЛЕНИЙ ДРАЙВЕРОВ: %d", n))
+			a.end("ok", fmt.Sprintf("ГОТОВО — ОБНОВЛЕНИЙ ДРАЙВЕРОВ: %d%s", n, suffix))
 		default:
-			a.end("ok", "ГОТОВО — ОБНОВЛЕНИЙ ДРАЙВЕРОВ НЕ НАЙДЕНО")
+			a.end("ok", "ГОТОВО — ОБНОВЛЕНИЙ ДРАЙВЕРОВ НЕ НАЙДЕНО"+suffix)
 		}
 	}()
 	return nil
@@ -351,6 +361,7 @@ func (a *App) applyResult(h HistEntry) {
 					d.Version = h.To
 				}
 				d.Available, d.UID, d.Status = "", "", "ok"
+				d.Missing, d.Problem, d.ProblemText = false, 0, "" // драйвер для устройства установлен
 				return
 			}
 		}

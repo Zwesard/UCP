@@ -1,0 +1,10 @@
+{
+  "name": "update-checker-ui-tests",
+  "private": true,
+  "type": "module",
+  "description": "Интерфейсные тесты в безголовом Chromium (демо-режим программы). Запуск: go build -o /tmp/ucbin . && cd tests/ui && npm install && node run.mjs",
+  "dependencies": {
+    "@sparticuz/chromium": "^131.0.0",
+    "puppeteer-core": "^23.0.0"
+  }
+}

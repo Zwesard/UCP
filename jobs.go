@@ -450,6 +450,10 @@ func orQ(s string) string {
 
 // backupDriver экспортирует текущий драйвер (только сторонние пакеты oem*.inf). Возвращает папку копии или "".
 func (a *App) backupDriver(ctx context.Context, root string, d Driver, jl func(string)) string {
+	if d.Missing {
+		jl("   ℹ У устройства не было драйвера — копия не нужна")
+		return ""
+	}
 	if !reOEM.MatchString(d.Inf) {
 		jl("   ℹ Встроенный драйвер Windows — копия не нужна (откат вернёт встроенный)")
 		return ""
@@ -498,6 +502,32 @@ func (a *App) startBackupAll() error {
 		default:
 			a.end("error", "КОПИЮ ДРАЙВЕРОВ СОЗДАТЬ НЕ УДАЛОСЬ — СМ. ЖУРНАЛ")
 		}
+	}()
+	return nil
+}
+
+// startRescanHardware просит Windows заново перечитать оборудование (pnputil /scan-devices): иногда драйвер для
+// устройства уже есть в хранилище драйверов, и после этого он ставится сам. Затем список драйверов проверяется заново.
+func (a *App) startRescanHardware() error {
+	ctx, err := a.begin("hardware_rescan", "Перечитываю оборудование…", false)
+	if err != nil {
+		return err
+	}
+	a.changed()
+	go func() {
+		a.globalLog("🔄 Перечитываю оборудование (pnputil /scan-devices)…")
+		cmd := []string{"pnputil.exe", "/scan-devices"}
+		if demoMode {
+			cmd = []string{"sh", "-c", "echo 'Сканирование устройств...'; sleep 0.6; echo 'Сканирование завершено.'"}
+		}
+		res := streamCmd(ctx, cmd, a.globalLog, RunOpts{IdleLimit: 120 * time.Second, HardLimit: 5 * time.Minute})
+		if res.OK() {
+			a.end("ok", "ОБОРУДОВАНИЕ ПЕРЕЧИТАНО — ПРОВЕРЯЮ ДРАЙВЕРЫ…")
+		} else {
+			a.end("error", "НЕ УДАЛОСЬ ПЕРЕЧИТАТЬ ОБОРУДОВАНИЕ — СМ. ЖУРНАЛ")
+		}
+		time.Sleep(300 * time.Millisecond)
+		_ = a.startScanDrivers()
 	}()
 	return nil
 }
