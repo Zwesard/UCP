@@ -32,48 +32,51 @@ func TestProbeCatalog(t *testing.T) {
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 		return resp.StatusCode, resp.Request.URL.String(), string(b)
 	}
-	for _, q := range []string{`PCI\VEN_8086&DEV_A0F0`, `USB\VID_0BDA&PID_8153`, `PCI\VEN_10DE&DEV_2503`} {
-		u := "https://www.catalog.update.microsoft.com/Search.aspx?q=" + url.QueryEscape(q)
-		code, final, body := get(u)
-		fmt.Printf("\n##### QUERY %s\nHTTP %d final=%s len=%d\n", q, code, final, len(body))
-		if code != 200 {
-			fmt.Println(body[:min(300, len(body))])
-			continue
+	type row struct{ id, title, products, class, date, ver, size string }
+	cell := func(h, id, c string) string {
+		m := regexp.MustCompile(`(?s)id="` + id + `_` + c + `_R\d+"[^>]*>(.*?)</td>`).FindStringSubmatch(h)
+		if m == nil {
+			return ""
 		}
-		rows := regexp.MustCompile(`(?s)<tr[^>]*id="[^"]*"[^>]*>`).FindAllString(body, -1)
-		fmt.Printf("tr-with-id count=%d; first ids:", len(rows))
-		for i, r := range rows {
-			if i < 6 {
-				fmt.Print(" ", r)
-			}
+		return strings.TrimSpace(regexp.MustCompile(`<[^>]+>`).ReplaceAllString(m[1], " "))
+	}
+	parse := func(body string) []row {
+		var out []row
+		for _, m := range regexp.MustCompile(`<tr id="([0-9a-fA-F-]{36})_R\d+"`).FindAllStringSubmatch(body, -1) {
+			id := m[1]
+			out = append(out, row{id, cell(body, id, "C1"), cell(body, id, "C2"), cell(body, id, "C3"), cell(body, id, "C4"), cell(body, id, "C5"), cell(body, id, "C6")})
 		}
-		fmt.Println()
-		fmt.Println("pager:", regexp.MustCompile(`(?i)(Page\s+\d+\s+of\s+\d+|Страница\s+\d+\s+из\s+\d+)`).FindString(body), "| 'no results' marker:", strings.Contains(strings.ToLower(body), "did not return any results"))
-		if i := strings.Index(body, `_R0"`); i > 0 {
-			s := body[max(0, strings.LastIndex(body[:i], "<tr")):]
-			if j := strings.Index(s, "</tr>"); j > 0 {
-				s = s[:j+5]
-			}
-			fmt.Println("FIRST ROW RAW:\n" + regexp.MustCompile(`\s+`).ReplaceAllString(s, " "))
-		}
-		if i := strings.Index(body, "tableContainer"); i > 0 {
-			fmt.Println("tableContainer snippet:", regexp.MustCompile(`\s+`).ReplaceAllString(body[i:min(len(body), i+700)], " "))
-		}
-		if m := regexp.MustCompile(`id="([0-9a-fA-F-]{36})_link"`).FindStringSubmatch(body); m != nil && strings.Contains(q, "8086") {
-			form := url.Values{"updateIDs": {`[{"size":0,"languages":"","uidInfo":"` + m[1] + `","updateID":"` + m[1] + `"}]`}}
-			req, _ := http.NewRequest("POST", "https://www.catalog.update.microsoft.com/DownloadDialog.aspx", strings.NewReader(form.Encode()))
-			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-			req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/120.0")
-			if resp, err := c.Do(req); err == nil {
-				b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-				resp.Body.Close()
-				fmt.Printf("DOWNLOADDIALOG HTTP %d len=%d\n", resp.StatusCode, len(b))
-				for _, l := range regexp.MustCompile(`downloadInformation[^;\n]{0,300}`).FindAllString(string(b), 8) {
-					fmt.Println("  ", l)
+		return out
+	}
+	var firstID string
+	for _, q := range []string{`PCI\VEN_8086&DEV_A0F0`, `"PCI\VEN_8086&DEV_A0F0"`, `PCI\VEN_10DE&DEV_2503`, `USB\VID_0BDA&PID_8153`, `VEN_8086&DEV_A0F0`} {
+		code, _, body := get("https://www.catalog.update.microsoft.com/Search.aspx?q=" + url.QueryEscape(q))
+		fmt.Printf("\n##### %s  HTTP %d len=%d pager=%s\n", q, code, len(body), regexp.MustCompile(`(?i)page\s+\d+\s+of\s+\d+`).FindString(body))
+		for i, r := range parse(body) {
+			if i < 12 {
+				pr := r.products
+				if len(pr) > 44 {
+					pr = pr[:44]
 				}
-			} else {
-				fmt.Println("DOWNLOADDIALOG error:", err)
+				fmt.Printf("%2d | %s | %s | %s | v%s | %s | %s\n", i, r.date, r.class, r.title, r.ver, r.size, pr)
+			}
+			if firstID == "" && i == 0 {
+				firstID = r.id
 			}
 		}
+	}
+	form := url.Values{"updateIDs": {`[{"size":0,"languages":"","uidInfo":"` + firstID + `","updateID":"` + firstID + `"}]`}}
+	req, _ := http.NewRequest("POST", "https://www.catalog.update.microsoft.com/DownloadDialog.aspx", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/120.0")
+	if resp, err := c.Do(req); err == nil {
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		resp.Body.Close()
+		fmt.Printf("\nDOWNLOADDIALOG id=%s HTTP %d len=%d\n", firstID, resp.StatusCode, len(b))
+		for _, l := range regexp.MustCompile(`(?i)(downloadInformation|\.cab|\.msu|download\.windowsupdate)[^;\n]{0,260}`).FindAllString(string(b), 12) {
+			fmt.Println("  ", l)
+		}
+	} else {
+		fmt.Println("DOWNLOADDIALOG error:", err)
 	}
 }
