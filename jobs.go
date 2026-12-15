@@ -124,7 +124,9 @@ func lastHost(lines []string) string {
 
 type outcome struct {
 	OK, Cancelled bool
-	Reason, Code  string // not_applicable | hang | error
+	Reason, Code  string // not_applicable | hang | msi_failed | error
+	InstCode      int    // код выхода самого установщика (например 1603), если winget его показал
+	Path          string // папка со скачанным установщиком (после неудачи обходного пути)
 }
 
 var srcRU = map[string]string{"winget": "winget", "msstore": "Microsoft Store", "choco": "Chocolatey", "scoop": "Scoop"}
@@ -156,6 +158,17 @@ func judge(res RunResult, jl func(string), lines []string) outcome {
 	}
 	jl(fmt.Sprintf("   ⚠ код 0x%x: %s", code, h))
 	o := outcome{Reason: "error", Code: fmt.Sprintf("0x%x", code)}
+	// установщик программы (MSI и др.) завершился с ошибкой — расшифруем код и журнал
+	logPath, ic := parseInstallerOutput(lines)
+	if ic != 0 || code == 0x8A150049 {
+		if ic != 0 {
+			jl(fmt.Sprintf("   ℹ Установщик программы вернул код %d: %s", ic, installerCodeHint(ic)))
+		}
+		for _, l := range diagnoseInstallerLog(logPath) {
+			jl("   ℹ журнал установщика: " + l)
+		}
+		o.Reason, o.InstCode = "msi_failed", ic
+	}
 	if notApplicableCodes[code] {
 		o.Reason = "not_applicable"
 	}
@@ -175,27 +188,46 @@ func (a *App) stepCmd(it Program, step string) []string {
 	return upgradeCmd(it)
 }
 
-// updateProgram обновляет программу по цепочке: upgrade → установка поверх → другие источники.
+// updateProgram обновляет программу по цепочке: upgrade → (код 1618: ждать и повторить) → установка поверх →
+// обходной путь (скачать установщик самим) → другие источники.
 func (a *App) updateProgram(ctx context.Context, it Program, idle time.Duration, jl func(string), lines *[]string) outcome {
 	run := func(cmd []string) RunResult {
 		return streamCmd(ctx, cmd, jl, RunOpts{IdleLimit: idle, Sample: defaultSampler, SampleEvery: sampleEvery()})
+	}
+	// step запускает команду и судит только по её собственному выводу
+	step := func(cmd []string) outcome {
+		from := len(*lines)
+		res := run(cmd)
+		return judge(res, jl, (*lines)[from:])
 	}
 	cmd := a.stepCmd(it, "upgrade")
 	if cmd == nil {
 		jl("⚠ " + it.Name + ": действие не поддерживается для этого источника")
 		return outcome{Reason: "error"}
 	}
-	first := judge(run(cmd), jl, *lines)
+	first := step(cmd)
 	if first.OK || first.Cancelled {
 		return first
 	}
+	for n := 1; first.InstCode == 1618 && n <= 3; n++ { // идёт другая установка Windows
+		jl(fmt.Sprintf("   ↪ Идёт другая установка. Жду %d с и повторяю (%d/3)…", int(busyWait.Seconds()), n))
+		if !sleepCtx(ctx, busyWait) {
+			jl("⏹ Остановлено пользователем")
+			return outcome{Cancelled: true}
+		}
+		o := step(cmd)
+		if o.OK || o.Cancelled {
+			return o
+		}
+		first = o
+	}
 	if first.Reason == "not_applicable" && (it.Source == "winget" || it.Source == "msstore") {
 		jl("   ↪ Обновление «на месте» не применимо. Пробую установить новую версию поверх (winget install)…")
-		for i, step := range []string{"install", "force"} {
+		for i, st := range []string{"install", "force"} {
 			if i == 1 {
 				jl("   ↪ Ещё одна попытка: winget install --force…")
 			}
-			o := judge(run(a.stepCmd(it, step)), jl, *lines)
+			o := step(a.stepCmd(it, st))
 			if o.OK {
 				jl("   ✔ готово (установка поверх)")
 				return o
@@ -205,6 +237,13 @@ func (a *App) updateProgram(ctx context.Context, it Program, idle time.Duration,
 			}
 		}
 	}
+	if first.Reason != "not_applicable" && it.Source == "winget" {
+		o := a.bypassInstall(ctx, it, first, run, idle, jl)
+		if o.OK || o.Cancelled {
+			return o
+		}
+		first.Path = o.Path
+	}
 	for _, alt := range it.Alts {
 		jl(fmt.Sprintf("   ↪ Проверяю другой источник: %s (%s)…", srcRU[alt.Source], alt.ID))
 		ap := Program{Name: it.Name, ID: alt.ID, Source: alt.Source, Available: alt.Available, Version: it.Version}
@@ -212,7 +251,7 @@ func (a *App) updateProgram(ctx context.Context, it Program, idle time.Duration,
 		if c == nil {
 			continue
 		}
-		o := judge(run(c), jl, *lines)
+		o := step(c)
 		if o.OK {
 			jl("   ✔ готово (источник: " + srcRU[alt.Source] + ")")
 			return o
@@ -221,7 +260,11 @@ func (a *App) updateProgram(ctx context.Context, it Program, idle time.Duration,
 			return o
 		}
 	}
-	jl("   ℹ Автоматически обновить не удалось. Скачать установщик вручную: ПКМ по программе → «Найти установщик».")
+	if first.Path != "" {
+		jl("   ℹ Автоматически обновить не удалось. Установщик скачан: ПКМ по программе → «Открыть папку с установщиком».")
+	} else {
+		jl("   ℹ Автоматически обновить не удалось. Скачать установщик вручную: ПКМ по программе → «Найти установщик».")
+	}
 	return first
 }
 
@@ -272,7 +315,7 @@ func (a *App) runProgramJobs(ctx context.Context, jobs []ProgJob) {
 		if out.OK {
 			okN++
 		} else if j.Action == "update" {
-			a.markFailed(it, out.Reason, out.Code)
+			a.markFailed(it, out.Reason, out.Code, out.Path)
 		}
 		a.addHistory(HistEntry{Time: time.Now().Format("02.01.2006 15:04"), Name: it.Name, ID: it.ID, Source: it.Source,
 			Action: j.Action, From: it.Version, To: target, OK: out.OK, Kind: "program", JID: jid, Log: lines})
@@ -364,30 +407,45 @@ func (a *App) runDriverJobs(ctx context.Context, jobs []DrvJob) {
 			if opt.Backup {
 				backup = a.backupDriver(ctx, root, d, jl)
 			}
-			script, err := installScript(d.UID)
-			if err != nil {
-				jl("   ❌ " + err.Error())
-			} else {
-				cmd := psEnc(script)
-				if demoMode {
-					cmd = demoDriverCmd(d)
-				}
-				res = streamCmd(ctx, cmd, jl, RunOpts{IdleLimit: idle, HardLimit: time.Hour})
-				text := strings.Join(lines, "\n")
-				needReboot := strings.Contains(text, "REBOOT:True")
-				reboot = reboot || needReboot
-				ok = res.OK()
+			if d.Source == "catalog" {
+				ci := a.installFromCatalog(ctx, d, idle, jl)
+				ok, reboot = ci.OK, reboot || ci.Reboot
 				extra = map[string]string{"device_id": d.DeviceID, "backup": backup, "old_inf": d.Inf, "old_version": d.Version}
 				switch {
-				case res.Cancelled:
+				case ci.Cancelled:
 					jl("⏹ Остановлено пользователем")
 					cancelled = true
 				case ok:
-					jl("   ✔ установлено" + map[bool]string{true: " (нужна перезагрузка)", false: ""}[needReboot])
-				case res.Idle:
-					jl("   ⚠ установка прервана: нет прогресса — служба обновления не отвечает")
+					jl("   ✔ установлено" + map[bool]string{true: " (нужна перезагрузка)", false: ""}[ci.Reboot])
 				default:
-					jl(fmt.Sprintf("   ⚠ установка не удалась (код 0x%x) — подробности выше", uint32(res.Code)))
+					jl("   ⚠ установка из каталога не удалась — подробности выше")
+				}
+			} else {
+				script, err := installScript(d.UID)
+				if err != nil {
+					jl("   ❌ " + err.Error())
+				} else {
+					cmd := psEnc(script)
+					if demoMode {
+						cmd = demoDriverCmd(d)
+					}
+					res = streamCmd(ctx, cmd, jl, RunOpts{IdleLimit: idle, HardLimit: time.Hour})
+					text := strings.Join(lines, "\n")
+					needReboot := strings.Contains(text, "REBOOT:True")
+					reboot = reboot || needReboot
+					ok = res.OK()
+					extra = map[string]string{"device_id": d.DeviceID, "backup": backup, "old_inf": d.Inf, "old_version": d.Version}
+					switch {
+					case res.Cancelled:
+						jl("⏹ Остановлено пользователем")
+						cancelled = true
+					case ok:
+						jl("   ✔ установлено" + map[bool]string{true: " (нужна перезагрузка)", false: ""}[needReboot])
+					case res.Idle:
+						jl("   ⚠ установка прервана: нет прогресса — служба обновления не отвечает")
+					default:
+						jl(fmt.Sprintf("   ⚠ установка не удалась (код 0x%x) — подробности выше", uint32(res.Code)))
+					}
 				}
 			}
 		} else {
@@ -421,7 +479,7 @@ func (a *App) runDriverJobs(ctx context.Context, jobs []DrvJob) {
 		if ok {
 			okN++
 		}
-		a.addHistory(HistEntry{Time: time.Now().Format("02.01.2006 15:04"), Name: d.Name, ID: d.UID, Source: "Windows Update",
+		a.addHistory(HistEntry{Time: time.Now().Format("02.01.2006 15:04"), Name: d.Name, ID: d.UID, Source: srcOfDriver(d),
 			Action: j.Action, From: from, To: to, OK: ok, Kind: "driver", JID: jid, Log: lines, Extra: extra})
 	}
 	a.setProgress(total, total, "Завершено")
@@ -530,4 +588,11 @@ func (a *App) startRescanHardware() error {
 		_ = a.startScanDrivers()
 	}()
 	return nil
+}
+
+func srcOfDriver(d Driver) string {
+	if d.Source == "catalog" {
+		return "Каталог Майкрософт"
+	}
+	return "Windows Update"
 }

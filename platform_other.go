@@ -30,3 +30,6 @@ func rebootSystem() error                      { return errors.New("только
 func activitySample(root int) (uint64, uint64) { return 0, 0 }
 
 var defaultSampler func(int) (uint64, uint64) = nil
+
+// windowsBuild — номер сборки Windows (в тестах — Windows 11 24H2).
+func windowsBuild() int { return 26100 }

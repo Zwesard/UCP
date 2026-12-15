@@ -179,4 +179,65 @@ await withApp(async t => {
   ok('нет ошибок JS', t.errs.length === 0, t.errs.join(' | '));
 }, { port: 18806 });
 
+/* ============================================================ 6. обходные пути установки и Каталог Майкрософт (1.5.5) */
+console.log('\n== 6. Обходные пути (MSI 1603) и драйверы из Каталога Майкрософт ==');
+await withApp(async t => {
+  const { page } = t;
+  await t.ready();
+  const upd = async n => { await t.clickRow(n); await page.click('tbody tr.sel .cb'); await page.click('[data-act=upd]'); await t.modalBtn('ОБНОВИТЬ'); await t.waitDone(); await sleep(1800); };
+
+  await upd('MsiRescue App');
+  let log = await t.text('#log'), r = await t.row('MsiRescue App');
+  ok('MSI 1603: код установщика расшифрован в журнале', log.includes('Установщик программы вернул код 1603') && log.includes('журнал установщика: Return value 3'), log.slice(-400));
+  ok('MSI 1603: обходной путь скачал установщик и поставил его сам', log.includes('Обходной путь') && log.includes('winget download') && log.includes('msiexec /i') && log.includes('обходной путь: установщик скачан'));
+  ok('MSI 1603: после успеха программа больше не в списке обновлений', r && !r.cls.includes('s-update') && !r.cls.includes('s-failed'), r && r.txt);
+
+  await upd('MsiFail App');
+  log = await t.text('#log'); r = await t.row('MsiFail App');
+  ok('обходной путь не помог: журнал называет папку с установщиком', log.includes('Установщик сохранён в папке') && log.includes('msiexec вернул код'), log.slice(-500));
+  ok('программа помечена «ОБНОВИТЬ ВРУЧНУЮ»', r && r.txt.includes('ОБНОВИТЬ ВРУЧНУЮ') && r.cls.includes('s-failed'), r && r.txt);
+  await t.clickRow('MsiFail App');
+  const det = await t.text('#details');
+  ok('описание: причина MSI и кнопка «открыть папку с установщиком»', det.includes('Установщик программы (MSI) завершился ошибкой') && det.includes('открыть папку с установщиком') && det.includes('обходной путь'), det.slice(0, 300));
+  await t.clickText('#details button', 'открыть папку с установщиком'); await sleep(500);
+  ok('кнопка открывает папку с установщиком', (await t.text('#log')).includes('Открываю папку с установщиком'), (await t.text('#log')).slice(-200));
+  await (await page.evaluateHandle(() => [...document.querySelectorAll('tbody tr')].find(e => e.textContent.includes('MsiFail')))).asElement().click({ button: 'right' }); await sleep(250);
+  ok('меню ПКМ: «Открыть папку с установщиком»', (await t.text('#ctx')).includes('Открыть папку с установщиком'));
+  await page.mouse.click(5, 5); await sleep(150);
+  const api = await t.api('/api/programs/open_download', { key: await page.$eval('tbody tr.sel', e => e.dataset.key) });
+  ok('API open_download возвращает путь', api.ok && /downloads/.test(api.path || ''), JSON.stringify(api));
+  const fail = await t.api('/api/programs/open_download', { key: 'netakoj' });
+  ok('для программы без установщика — понятная ошибка', !fail.ok);
+
+  // драйвер из Каталога Майкрософт
+  await page.click('[data-tab=drivers]'); await sleep(400);
+  ok('шапка: источник драйверов включает Каталог Майкрософт', (await t.text('#hero-meta')).includes('Каталог Майкрософт'), await t.text('#hero-meta'));
+  await t.clickRow('Realtek High Definition Audio'); await sleep(250);
+  const dd = await t.text('#details');
+  ok('описание драйвера: «Источник — Каталог Майкрософт»', /Источник\s*Каталог Майкрософт/.test(dd), dd.slice(0, 300));
+  await t.clickRow('NVIDIA GeForce'); await sleep(250);
+  ok('драйвер из Центра обновления: «Источник — Центр обновления Windows»', /Источник\s*Центр обновления Windows/.test(await t.text('#details')));
+  await t.clickRow('Realtek High Definition Audio');
+  await page.click('tbody tr.sel .cb'); await page.click('[data-act=upd]'); await t.modalBtn('УСТАНОВИТЬ');
+  await t.waitDone(); await sleep(400);
+  if (await page.$('.modal')) await t.modalBtn('ПОЗЖЕ');
+  await sleep(800);
+  log = await t.text('#log');
+  ok('установка из каталога: скачивание, SHA-256, pnputil, проверка версии', log.includes('Каталог Майкрософт') && log.includes('SHA-256 совпала') && log.includes('pnputil') && log.includes('установлено'), log.slice(-500));
+  await page.click('[data-tab=history]'); await sleep(300);
+  ok('история: источник драйвера — Каталог Майкрософт', (await page.$$eval('tbody tr', r => r.map(x => x.innerText).join('|'))).includes('Realtek High Definition Audio'));
+
+  // настройки
+  await page.click('#btn-settings'); await sleep(400);
+  const chk = await page.evaluate(() => { const e = document.querySelector('#d-cat'); return e ? e.checked : null; });
+  ok('настройки: чекбокс каталога есть и включён по умолчанию', chk === true, String(chk));
+  await page.click('#d-cat'); await sleep(500);
+  const st = await t.api('/api/state');
+  ok('выключение каталога сохраняется в настройках', st.settings && st.settings.drivers && st.settings.drivers.catalog === false && st.settings.drivers.backup === true, JSON.stringify(st.settings && st.settings.drivers));
+  await t.modalBtn('ГОТОВО'); await sleep(300);
+  await page.click('[data-tab=drivers]'); await sleep(300);
+  ok('шапка: после выключения каталога источник — только Центр обновления', !(await t.text('#hero-meta')).includes('Каталог Майкрософт'), await t.text('#hero-meta'));
+  ok('нет ошибок JS (кроме намеренного 404)', t.errs.filter(e => !e.includes('404')).length === 0, t.errs.join(' | '));
+}, { port: 18807 });
+
 await finish();

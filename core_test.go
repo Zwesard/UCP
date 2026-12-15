@@ -200,7 +200,7 @@ func TestScanDrivers(t *testing.T) {
 	installFakes(t)
 	wuError.Store(false)
 	var logs []string
-	items, ok := scanDrivers(func(s string) { logs = append(logs, s) }, true, time.Second, NewDiag())
+	items, ok := scanDrivers(func(s string) { logs = append(logs, s) }, true, time.Second, NewDiag(), nil)
 	by := map[string]Driver{}
 	for _, d := range items {
 		by[d.Name] = d
@@ -229,7 +229,7 @@ func TestScanDrivers(t *testing.T) {
 	if len(items) < 3 || items[0].Status != "update" {
 		t.Errorf("обновления должны идти первыми: %v", items)
 	}
-	all, _ := scanDrivers(func(string) {}, false, time.Second, NewDiag())
+	all, _ := scanDrivers(func(string) {}, false, time.Second, NewDiag(), nil)
 	found := false
 	for _, d := range all {
 		found = found || d.Name == "HID-compliant mouse"
@@ -240,7 +240,7 @@ func TestScanDrivers(t *testing.T) {
 	wuError.Store(true)
 	defer wuError.Store(false)
 	logs = nil
-	bad, ok2 := scanDrivers(func(s string) { logs = append(logs, s) }, true, time.Second, NewDiag())
+	bad, ok2 := scanDrivers(func(s string) { logs = append(logs, s) }, true, time.Second, NewDiag(), nil)
 	if ok2 || !strings.Contains(strings.Join(logs, "\n"), "8024402C") {
 		t.Errorf("ошибка Центра обновления должна попадать в журнал: ok=%v logs=%v", ok2, logs)
 	}
@@ -775,7 +775,7 @@ func TestScanDriversMatchesMissingWithWindowsUpdate(t *testing.T) {
 	installFakes(t)
 	wuError.Store(false)
 	var logs []string
-	items, ok := scanDrivers(func(s string) { logs = append(logs, s) }, true, time.Second, NewDiag())
+	items, ok := scanDrivers(func(s string) { logs = append(logs, s) }, true, time.Second, NewDiag(), nil)
 	if !ok {
 		t.Fatal("Центр обновления должен быть доступен")
 	}
@@ -814,7 +814,7 @@ func TestScanDriversMatchesMissingWithWindowsUpdate(t *testing.T) {
 	// без Центра обновления устройства без драйвера всё равно находятся
 	wuError.Store(true)
 	defer wuError.Store(false)
-	items, ok = scanDrivers(func(string) {}, true, time.Second, NewDiag())
+	items, ok = scanDrivers(func(string) {}, true, time.Second, NewDiag(), nil)
 	n := 0
 	for _, d := range items {
 		if d.Status == "missing" {

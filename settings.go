@@ -12,6 +12,7 @@ type DriverOpts struct {
 	SkipHighRisk bool `json:"skip_high_risk"`
 	HideInbox    bool `json:"hide_inbox"`
 	ScanOnStart  bool `json:"scan_on_start"`
+	Catalog      bool `json:"catalog"` // искать драйверы также в Каталоге Майкрософт
 }
 
 // UISettings — запоминаемые размеры: высоты перетаскиваемых панелей и размер/положение окна.
@@ -29,8 +30,9 @@ type UISettings struct {
 // FailRec — неудачная попытка обновления: пока доступная версия та же, программа не входит в «Обновить все».
 type FailRec struct {
 	Available string `json:"available"`
-	Reason    string `json:"reason"` // not_applicable | hang | error
+	Reason    string `json:"reason"` // not_applicable | hang | msi_failed | error
 	Code      string `json:"code"`
+	Path      string `json:"path,omitempty"` // папка со скачанным установщиком
 	Time      string `json:"time"`
 }
 
@@ -77,7 +79,7 @@ func defaultSettings() Settings {
 	return Settings{
 		CloseMode:   "ask",
 		Sources:     map[string]bool{"winget": true, "msstore": true, "choco": true, "scoop": true},
-		Drivers:     DriverOpts{RestorePoint: true, Backup: true, SkipHighRisk: true, HideInbox: true, ScanOnStart: true},
+		Drivers:     DriverOpts{RestorePoint: true, Backup: true, SkipHighRisk: true, HideInbox: true, ScanOnStart: true, Catalog: true},
 		IdleSeconds: 90, DriverIdleSeconds: 300,
 		Pins: map[string]Pin{}, DrvPins: map[string]Pin{}, Failed: map[string]FailRec{},
 	}

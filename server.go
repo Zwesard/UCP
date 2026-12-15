@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	neturl "net/url"
+	"os"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -115,6 +116,7 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /api/programs/pin", g(s.pin("programs")))
 	m.HandleFunc("POST /api/programs/open_folder", g(s.openFolder))
 	m.HandleFunc("POST /api/programs/web", g(s.programWeb))
+	m.HandleFunc("POST /api/programs/open_download", g(s.openDownload))
 	m.HandleFunc("POST /api/programs/clear_failed", g(func(w http.ResponseWriter, r *http.Request) {
 		var req keysReq
 		readBody(r, &req)
@@ -344,6 +346,31 @@ func (s *Server) openFolder(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	okJSON(w, nil)
+}
+
+// openDownload открывает папку со скачанным установщиком (после неудачи обходного пути).
+func (s *Server) openDownload(w http.ResponseWriter, r *http.Request) {
+	var req keysReq
+	readBody(r, &req)
+	s.app.mu.Lock()
+	f, ok := s.app.set.Failed[req.Key]
+	s.app.mu.Unlock()
+	if !ok || f.Path == "" {
+		fail(w, 404, "Скачанного установщика для этой программы нет")
+		return
+	}
+	if st, err := os.Stat(f.Path); err != nil || !st.IsDir() {
+		fail(w, 404, "Папка с установщиком уже удалена")
+		return
+	}
+	if !demoMode {
+		if err := openTarget(f.Path); err != nil {
+			fail(w, 500, err.Error())
+			return
+		}
+	}
+	s.app.globalLog("📂 Открываю папку с установщиком: " + f.Path)
+	okJSON(w, map[string]any{"path": f.Path})
 }
 
 // -------------------------------------------------------------------- драйверы ---

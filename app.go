@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-var Version = "1.5.4"
+var Version = "1.5.5"
 
 const AppName = "Update Checker"
 
@@ -244,9 +244,13 @@ func (a *App) startScanDrivers() error {
 	}
 	a.changed()
 	go func() {
-		a.globalLog("▶ Проверка драйверов (опрашиваю Центр обновления Windows, до минуты)…")
+		a.globalLog("▶ Проверка драйверов (Центр обновления Windows и Каталог Майкрософт, до нескольких минут)…")
 		a.mu.Lock()
 		hide := a.set.Drivers.HideInbox
+		var cat *catalogClient
+		if a.set.Drivers.Catalog {
+			cat = newCatalogClient()
+		}
 		a.mu.Unlock()
 		var items []Driver
 		wuOK := true
@@ -257,7 +261,7 @@ func (a *App) startScanDrivers() error {
 			items = a.drivers
 			a.mu.Unlock()
 		} else {
-			items, wuOK = scanDrivers(a.globalLog, hide, 420*time.Second, NewDiag())
+			items, wuOK = scanDrivers(a.globalLog, hide, 420*time.Second, NewDiag(), cat)
 		}
 		a.mu.Lock()
 		a.drivers, a.wuOK = items, wuOK
@@ -404,6 +408,7 @@ type ProgramView struct {
 	Updatable bool   `json:"updatable"`
 	Failed    string `json:"failed,omitempty"` // причина прошлой неудачи (для этой же доступной версии)
 	FailCode  string `json:"fail_code,omitempty"`
+	FailPath  string `json:"fail_path,omitempty"` // папка со скачанным установщиком
 }
 
 type DriverView struct {
@@ -436,6 +441,11 @@ func (a *App) snapshot() map[string]any {
 		v := ProgramView{Program: p, Key: p.Key(), Pinned: pin, Updatable: a.updatableP(p)}
 		if f, bad := a.set.Failed[p.Key()]; bad && f.Available == p.Available && p.Status == "update" {
 			v.Failed, v.FailCode = f.Reason, f.Code
+			if f.Path != "" {
+				if st, err := os.Stat(f.Path); err == nil && st.IsDir() {
+					v.FailPath = f.Path
+				}
+			}
 		}
 		progs = append(progs, v)
 	}
@@ -477,9 +487,9 @@ func exeBaseName() string {
 }
 
 // markFailed запоминает неудачную попытку: до выхода новой версии программа не попадает в «Обновить все».
-func (a *App) markFailed(p Program, reason, code string) {
+func (a *App) markFailed(p Program, reason, code, path string) {
 	a.mu.Lock()
-	a.set.Failed[p.Key()] = FailRec{Available: p.Available, Reason: reason, Code: code, Time: time.Now().Format("02.01.2006 15:04")}
+	a.set.Failed[p.Key()] = FailRec{Available: p.Available, Reason: reason, Code: code, Path: path, Time: time.Now().Format("02.01.2006 15:04")}
 	a.save()
 	a.mu.Unlock()
 }

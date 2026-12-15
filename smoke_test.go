@@ -46,7 +46,7 @@ func TestSmokeRealSystem(t *testing.T) {
 	ups, ok := driverUpdates(d2, 150*time.Second)
 	t.Logf("Центр обновления: доступен=%v обновлений=%d (%.1f c); ошибки: %v", ok, len(ups), time.Since(st).Seconds(), d2.Errs)
 	logf := func(s string) { t.Log(s) }
-	items, wuOK := scanDrivers(logf, true, 150*time.Second, NewDiag())
+	items, wuOK := scanDrivers(logf, true, 150*time.Second, NewDiag(), newCatalogClient())
 	t.Logf("scanDrivers: %d записей, wuOK=%v", len(items), wuOK)
 	progs := scanPrograms(map[string]bool{"winget": true, "msstore": true, "choco": true, "scoop": true}, logf, NewDiag())
 	upd, known := 0, 0

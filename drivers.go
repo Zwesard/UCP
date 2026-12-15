@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"net/url"
 	"os"
@@ -29,8 +30,9 @@ type Driver struct {
 	Title        string `json:"title"`
 	Size         int64  `json:"size"`
 	Reboot       bool   `json:"reboot"`
-	Status       string `json:"status"` // update | ok | missing (нет драйвера)
-	Risk         string `json:"risk"`   // low | mid | high
+	Status       string `json:"status"`           // update | ok | missing (нет драйвера)
+	Risk         string `json:"risk"`             // low | mid | high
+	Source       string `json:"source,omitempty"` // откуда обновление: wu (Центр обновления, по умолчанию) | catalog (Каталог Майкрософт)
 
 	// Устройства без драйвера (код ошибки в Диспетчере устройств).
 	Missing     bool     `json:"missing,omitempty"`
@@ -497,7 +499,8 @@ func driverUpdates(d *Diag, timeout time.Duration) ([]update, bool) {
 }
 
 // scanDrivers возвращает список драйверов и признак доступности Центра обновления.
-func scanDrivers(log func(string), hideInbox bool, wuTimeout time.Duration, d *Diag) ([]Driver, bool) {
+// cat — клиент Каталога Майкрософт (nil — каталог выключен).
+func scanDrivers(log func(string), hideInbox bool, wuTimeout time.Duration, d *Diag, cat *catalogClient) ([]Driver, bool) {
 	var inv, missing []Driver
 	var ups []update
 	var wuOK bool
@@ -598,6 +601,40 @@ func scanDrivers(log func(string), hideInbox bool, wuTimeout time.Duration, d *D
 		if found {
 			matched[dev.Key()] = true
 		}
+	}
+	if cat != nil { // второй источник: Каталог Майкрософт — для устройств, которым Центр обновления ничего не предложил
+		var targets []Driver
+		for _, v := range inv {
+			if !matched[v.Key()] && v.HWID != "" {
+				targets = append(targets, v)
+			}
+		}
+		for _, m := range missing {
+			if !matched[m.Key()] {
+				targets = append(targets, m)
+			}
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 150*time.Second)
+		picks, queried, errs := cat.lookup(ctx, targets, windowsBuild(), log)
+		cancel()
+		for _, t := range targets {
+			r, ok := picks[t.Key()]
+			if !ok {
+				continue
+			}
+			base := t
+			base.Available, base.AvailDate, base.UID, base.Title, base.Size = entryVersion(r.Entry), r.Entry.Date, r.Entry.GUID, r.Entry.Title, r.Entry.Size
+			if base.Available == "" {
+				base.Available = "новая версия"
+			}
+			base.Status, base.Risk, base.Source = "update", driverRisk(base.Cls), "catalog"
+			if base.Cls == "" {
+				base.Cls = r.Entry.Class
+			}
+			best[base.Key()] = base
+			matched[t.Key()] = true
+		}
+		log(fmt.Sprintf("   Каталог Майкрософт: проверено устройств — %d, найдено обновлений — %d, ошибок запросов — %d", queried, len(picks), errs))
 	}
 	items := make([]Driver, 0, len(best)+len(inv))
 	for _, v := range best {

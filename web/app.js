@@ -114,7 +114,7 @@ function renderHero() {
   } else if (tab === 'drivers') {
     const miss = D.filter(x => x.missing).length;
     tiles = [['Драйверов', D.length, ''], ['Есть обновления', cnt(D), cnt(D) ? 'hot' : ''], ['Без драйвера', miss, miss ? 'bad' : '']];
-    meta = `Драйверов: ${D.length}  ·  обновлений: ${cnt(D)}  ·  без драйвера: ${miss}  ·  не обновлять: ${D.filter(x => x.pinned).length}  ·  источник: Центр обновления Windows (WHQL)  ·  проверка: ${S.drv_cache_time || '—'}`;
+    meta = `Драйверов: ${D.length}  ·  обновлений: ${cnt(D)}  ·  без драйвера: ${miss}  ·  не обновлять: ${D.filter(x => x.pinned).length}  ·  источник: ${S.settings.drivers.catalog ? 'Центр обновления Windows + Каталог Майкрософт' : 'Центр обновления Windows'} (WHQL)  ·  проверка: ${S.drv_cache_time || '—'}`;
   } else {
     const ok = H.filter(h => h.ok).length;
     tiles = [['Записей', H.length, ''], ['Успешных', ok, 'hot'], ['Ошибок', H.length - ok, H.length - ok ? 'bad' : '']];
@@ -192,7 +192,7 @@ function renderDetails() {
     else if (tab === 'programs') {
       const cmd = x.updatable ? ({ winget: 'winget upgrade --id ' + x.id, msstore: 'winget upgrade --id ' + x.id + ' --source msstore', choco: 'choco upgrade ' + x.id, scoop: 'scoop update ' + x.id }[x.source] || '') : '';
       let note = x.pinned ? 'Версия закреплена: программа пропускается при обновлении, пока вы не снимете закрепление.'
-        : x.failed && x.status === 'update' ? `<b style="color:var(--risk-mid)">Автоматическое обновление не удалось.</b><br>${esc(FAIL_TXT[x.failed] || FAIL_TXT.error)}${x.fail_code ? ' <span class="muted">(код ' + esc(x.fail_code) + ')</span>' : ''}<br><span class="muted">Программа уже пробовала: обновление «на месте» → установку поверх (winget install) → другие источники.</span><br>Что делать: <button class="linkbtn" data-act="pweb" data-free="1">🌐 найти установщик</button> · <button class="linkbtn" data-act="pretry">↻ повторить попытку</button>`
+        : x.failed && x.status === 'update' ? `<b style="color:var(--risk-mid)">Автоматическое обновление не удалось.</b><br>${esc(FAIL_TXT[x.failed] || FAIL_TXT.error)}${x.fail_code ? ' <span class="muted">(код ' + esc(x.fail_code) + ')</span>' : ''}<br><span class="muted">Программа уже пробовала: обновление «на месте» → установку поверх (winget install) → обходной путь (скачать установщик и запустить самой) → другие источники.</span><br>Что делать: ${x.fail_path ? '<button class="linkbtn" data-act="pdl" data-free="1">📂 открыть папку с установщиком</button> · ' : ''}<button class="linkbtn" data-act="pweb" data-free="1">🌐 найти установщик</button> · <button class="linkbtn" data-act="pretry">↻ повторить попытку</button>`
         : x.status === 'update' ? 'Доступна новая версия. Отметьте программу ☑ и нажмите «Обновить отмеченные».' + (cmd ? `<br><span class="muted">Команда: ${esc(cmd)}</span>` : '') + (x.alts && x.alts.length ? `<br><span class="muted">Запасные источники: ${esc(x.alts.map(a => SRC_RU[a.source] + ' ' + a.available).join(', '))}</span>` : '')
           : x.status === 'ok' ? 'Установлена актуальная версия.' : 'Программа не найдена в winget / Chocolatey / Scoop — автоматически проверить обновления нельзя.';
       html = `<div class="d-head"><span class="d-title">${esc(x.name)}</span>${statusPill(x)}${x.source ? `<span class="pill src">${esc(SRC_RU[x.source])}</span>` : ''}</div><div class="d-grid">` +
@@ -206,7 +206,7 @@ function renderDetails() {
       html = `<div class="d-head"><span class="d-title">${esc(x.name)}</span>${statusPill(x, true)}</div><div class="d-grid">` +
         card('ХАРАКТЕРИСТИКИ', kv([['Производитель', esc(x.manufacturer || x.provider)], ['Класс', esc(x.cls)], ['Провайдер', esc(x.provider)], ['INF-файл', esc(x.inf)], ['ID устройства', esc(x.device_id)]])) +
         card('ВЕРСИЯ И ОБНОВЛЕНИЕ', kv([['Установлен', esc(x.version)], ['Дата', esc(x.date)], ['Доступен', x.available ? `<span class="avail">${esc(x.available)}</span>` : ''],
-          ['Дата обновления', esc(x.avail_date)], ['Размер', x.available ? fmtBytes(x.size) : ''], ['Перезагрузка', x.available ? (x.reboot ? 'Потребуется' : 'Не нужна') : '']])) +
+          ['Источник', x.available ? (x.source === 'catalog' ? 'Каталог Майкрософт' : 'Центр обновления Windows') : ''], ['Дата обновления', esc(x.avail_date)], ['Размер', x.available ? fmtBytes(x.size) : ''], ['Перезагрузка', x.available ? (x.reboot ? 'Потребуется' : 'Не нужна') : '']])) +
         card('РИСК И СОВЕТ', `<div class="risk-line"><span class="flabel">РИСК:</span> ${riskPill(x.risk)}</div><div class="advice">${esc(adv)}` +
           (x.risk === 'high' ? '<br><b style="color:var(--risk-high)">Критичный драйвер: в «Обновить рекомендуемые» не входит.</b>' : '') +
           `</div><div style="margin-top:6px"><button class="linkbtn" data-act="web">🌐 Сайт производителя</button></div>`) + '</div>';
@@ -222,8 +222,8 @@ function missingDetails(x) {
   const canIds = x.ven && x.dev && ['PCI', 'HDAUDIO', 'USB'].includes(x.bus);
   const btn = (act, text, kind) => `<button class="neo mini" data-act="${act}" ${kind ? `data-kind="${kind}"` : ''} data-free="1">${text}</button>`;
   const todo = found
-    ? `<div class="advice">✔ Драйвер найден в Центре обновления Windows:<br><span class="muted">${esc(x.title)}</span><br>Отметьте устройство ☑ и нажмите «Обновить отмеченные».</div>`
-    : `<div class="advice">Драйвер в Центре обновления не найден. Что можно сделать:</div><ol style="margin:6px 0 0;padding-left:18px;line-height:1.9">` +
+    ? `<div class="advice">✔ Драйвер найден ${x.source === 'catalog' ? 'в Каталоге Майкрософт' : 'в Центре обновления Windows'}:<br><span class="muted">${esc(x.title)}</span><br>Отметьте устройство ☑ и нажмите «Обновить отмеченные».</div>`
+    : `<div class="advice">Драйвер в Центре обновления и Каталоге Майкрософт не найден. Что можно сделать:</div><ol style="margin:6px 0 0;padding-left:18px;line-height:1.9">` +
       `<li>${btn('drescan', '🔄 Перечитать оборудование')} <span class="muted">— вдруг драйвер уже есть в Windows</span></li>` +
       `<li>${btn('dopen', '⚙ Необязательные обновления', 'wu')}</li>` +
       `<li>${btn('dopen', '🔎 Поиск по ID оборудования', 'search')}${canIds ? ' ' + btn('dopen', '📖 Что это за устройство', 'ids') : ''}</li>` +
@@ -238,6 +238,7 @@ function missingDetails(x) {
 const FAIL_TXT = {
   not_applicable: 'winget нашёл новую версию, но её установщик не подходит к вашей установке (другой тип установщика или установка «для всех пользователей»).',
   hang: 'Установка зависла и была остановлена: не было ни вывода, ни нагрузки на процессор и диск.',
+  msi_failed: 'Установщик программы (MSI) завершился ошибкой (например, код 1603). Программа сама скачала установщик и попробовала поставить его напрямую — подробности и причина в журнале.',
   error: 'Установщик завершился с ошибкой — подробности в журнале.',
 };
 const ADVICE = {
@@ -265,7 +266,7 @@ function renderToolbar() {
     r += sel('f-view', 'ПОКАЗАТЬ', u.view, [['all', 'Все записи'], ['update', 'Только с обновлениями'], ['ok', 'Актуальные'], ['pinned', 'Закреплённые'], ['unknown', 'Нет в базах']]) +
       sel('f-src', 'ИСТОЧНИК', u.src, [['all', 'Все источники'], ['winget', 'winget'], ['msstore', 'Microsoft Store'], ['choco', 'Chocolatey'], ['scoop', 'Scoop']]);
   } else if (tab === 'drivers') {
-    l = B('scan', '🔍&nbsp; ПРОВЕРИТЬ', { primary: 1, title: 'Проверить драйверы (Центр обновления Windows, устройства без драйвера)' }) + B('upd', '⬆&nbsp; ОБНОВИТЬ ОТМЕЧЕННЫЕ') + B('rec', '⬆⬆&nbsp; РЕКОМЕНДУЕМЫЕ', { title: 'Обновить рекомендуемые (без критичных красных)' }) + '<span class="sep"></span>' +
+    l = B('scan', '🔍&nbsp; ПРОВЕРИТЬ', { primary: 1, title: 'Проверить драйверы (Центр обновления Windows, Каталог Майкрософт, устройства без драйвера)' }) + B('upd', '⬆&nbsp; ОБНОВИТЬ ОТМЕЧЕННЫЕ') + B('rec', '⬆⬆&nbsp; РЕКОМЕНДУЕМЫЕ', { title: 'Обновить рекомендуемые (без критичных красных)' }) + '<span class="sep"></span>' +
       B('rb', '↩&nbsp; ОТКАТ…') + B('pin', '📌&nbsp; НЕ ОБНОВЛЯТЬ') + '<span class="sep"></span>' + B('miss', '🔎&nbsp; НЕУСТАНОВЛЕННЫЕ', { title: 'Для неустановленных устройств: перечитать оборудование и найти драйверы' }) + B('web', '🌐&nbsp; САЙТ', { free: 1, title: 'Сайт производителя выбранного устройства' }) +
       B('bak', '💾&nbsp; КОПИЯ', { title: 'Сохранить копию всех драйверов' }) + B('safety', '🛡', { free: 1, title: 'Безопасность и автоматизация драйверов' });
     r += sel('f-view', 'ПОКАЗАТЬ', u.view, [['all', 'Все записи'], ['update', 'Только с обновлениями'], ['missing', 'Без драйвера'], ['pinned', 'Не обновлять'], ['high', 'Критичные (красные)']]);
@@ -353,7 +354,7 @@ $('#grid').addEventListener('contextmenu', e => {
   const busy = !!(S && S.task), x = tab === 'history' ? S.history.find(h => h.index === u.sel) : items().find(y => y.key === key);
   let m = [];
   if (tab === 'programs') m = [['⬆ Обновить', 'ctx-upd', !busy && x.updatable], ['↩ Откат…', 'ctx-rb', !busy], ['📌 Закрепить / открепить версию', 'ctx-pin', !busy], null,
-    ['🌐 Найти установщик', 'ctx-pweb', true], ['↻ Повторить попытку (сбросить пометку)', 'ctx-pretry', !!x.failed], null,
+    ['🌐 Найти установщик', 'ctx-pweb', true], ['↻ Повторить попытку (сбросить пометку)', 'ctx-pretry', !!x.failed], ['📂 Открыть папку с установщиком', 'ctx-pdl', !!x.fail_path], null,
     ['Копировать название', 'ctx-copy', true], ['Открыть папку программы', 'ctx-folder', !!x.location]];
   else if (tab === 'drivers') m = [['⬆ Обновить', 'ctx-upd', !busy && x.updatable], ['↩ Откат…', 'ctx-rb', !busy], ['📌 Не обновлять / вернуть', 'ctx-pin', !busy], null,
     ['🔎 Поиск по ID оборудования', 'ctx-dsearch', !!x.missing], ['🔄 Перечитать оборудование', 'ctx-drescan', !busy], ['🌐 Сайт производителя', 'ctx-web', true], null,
@@ -374,7 +375,7 @@ ctx.addEventListener('click', e => {
     'ctx-copy': () => { const x = one(); if (x) navigator.clipboard.writeText(x.name); toast('Название скопировано'); },
     'ctx-folder': () => { const x = one(); if (x) act('/api/programs/open_folder', { key: x.key }); },
     'ctx-dsearch': () => ACTIONS.dopen({ dataset: { kind: 'search' } }), 'ctx-drescan': () => ACTIONS.drescan(),
-    'ctx-pweb': () => ACTIONS.pweb(), 'ctx-pretry': () => ACTIONS.pretry(),
+    'ctx-pweb': () => ACTIONS.pweb(), 'ctx-pretry': () => ACTIONS.pretry(), 'ctx-pdl': () => ACTIONS.pdl(),
     'ctx-web': () => vendor(), 'ctx-log': () => { const h = one(); if (h) showHistoryLog(h); }, 'ctx-hrb': () => historyRollback(),
   })[c]();
 });
@@ -586,7 +587,7 @@ function openSettings(scrollTo) {
     <div class="set-sec" id="sec-drv"><h5>ДРАЙВЕРЫ: БЕЗОПАСНОСТЬ И АВТОМАТИЗАЦИЯ</h5>
       ${cb('d-rp', 'Создавать точку восстановления перед установкой', d.restore_point)}${cb('d-bk', 'Сохранять копию текущего драйвера (для отката)', d.backup)}
       ${cb('d-hr', '«Обновить рекомендуемые» не трогает критичные (красные)', d.skip_high_risk)}${cb('d-hi', 'Скрывать встроенные драйверы Windows', d.hide_inbox, 0, '(применится при следующей проверке)')}
-      ${cb('d-ss', 'Проверять драйверы при запуске', d.scan_on_start)}</div>
+      ${cb('d-ss', 'Проверять драйверы при запуске', d.scan_on_start)}${cb('d-cat', 'Искать драйверы также в Каталоге Майкрософт', d.catalog, 0, '(применится при следующей проверке)')}</div>
     <div class="note">Данные программы: ${esc(S.data_dir)}</div>`;
   const save = async o => {
     const v = id => $(id, o);
@@ -594,7 +595,7 @@ function openSettings(scrollTo) {
       sources: { winget: v('#s-winget').checked, msstore: v('#s-msstore').checked, choco: v('#s-choco').checked, scoop: v('#s-scoop').checked },
       close_mode: (o.querySelector('input[name=cm]:checked') || {}).value || 'ask',
       idle_seconds: Number(v('#s-idle').value), driver_idle_seconds: Number(v('#s-didle').value),
-      drivers: { restore_point: v('#d-rp').checked, backup: v('#d-bk').checked, skip_high_risk: v('#d-hr').checked, hide_inbox: v('#d-hi').checked, scan_on_start: v('#d-ss').checked },
+      drivers: { restore_point: v('#d-rp').checked, backup: v('#d-bk').checked, skip_high_risk: v('#d-hr').checked, hide_inbox: v('#d-hi').checked, scan_on_start: v('#d-ss').checked, catalog: v('#d-cat').checked },
     });
   };
   modal({
@@ -615,9 +616,9 @@ const HELP = `КАК ПОЛЬЗОВАТЬСЯ
 📌 ЗАКРЕПИТЬ ВЕРСИЮ / НЕ ОБНОВЛЯТЬ — элемент пропускается при «Обновить все».
 ↩ ОТКАТ — установит выбранную старую версию (winget, Chocolatey, Scoop). У драйверов откат использует сохранённую копию.
 
-ДРАЙВЕРА — проверка идёт через Центр обновления Windows (только подписанные драйверы WHQL). Перед установкой создаётся точка восстановления и копия текущего драйвера. Риск: низкий / средний / высокий (чипсет, система, накопители, прошивки). «Обновить рекомендуемые» высокий риск не трогает. Видеодрайверы обычно свежее на сайте производителя.
+ДРАЙВЕРА — проверка идёт через Центр обновления Windows и (по умолчанию) Каталог Майкрософт; в обоих только драйверы, подписанные Майкрософт (WHQL). Свежие драйверы OEM вне этих источников (как в Driver Booster) не находятся — для них в описании есть ссылки на сайты производителей. Перед установкой создаётся точка восстановления и копия текущего драйвера. Риск: низкий / средний / высокий (чипсет, система, накопители, прошивки). «Обновить рекомендуемые» высокий риск не трогает. Видеодрайверы обычно свежее на сайте производителя.
 
-УСТРОЙСТВА БЕЗ ДРАЙВЕРА — вкладка «Драйвера» показывает их первыми (красная плашка «НЕТ ДРАЙВЕРА»). Если драйвер есть в Центре обновления, он помечен «ДРАЙВЕР НАЙДЕН» и ставится как обычное обновление. Иначе в описании — распознавание производителя по ID, «Перечитать оборудование» (pnputil /scan-devices), поиск по ID, определение устройства и сайт производителя. Кнопка «🔎 Для неустановленных» перечитывает оборудование и включает фильтр «Без драйвера».\n\nИСТОРИЯ И ОТКАТ — клик по записи показывает её лог в журнале и подсвечивает ошибку.
+УСТРОЙСТВА БЕЗ ДРАЙВЕРА — вкладка «Драйвера» показывает их первыми (красная плашка «НЕТ ДРАЙВЕРА»). Если драйвер есть в Центре обновления или Каталоге Майкрософт, он помечен «ДРАЙВЕР НАЙДЕН» и ставится как обычное обновление. Иначе в описании — распознавание производителя по ID, «Перечитать оборудование» (pnputil /scan-devices), поиск по ID, определение устройства и сайт производителя. Кнопка «🔎 Для неустановленных» перечитывает оборудование и включает фильтр «Без драйвера».\n\nИСТОРИЯ И ОТКАТ — клик по записи показывает её лог в журнале и подсвечивает ошибку.
 ЖУРНАЛ — потяните границу над ним, чтобы изменить высоту. Граница между таблицей и описанием тоже перетаскивается.
 
 Горячие клавиши: F5 — проверить · Ctrl+F — поиск · Ctrl+A — отметить все обновления · Пробел — отметить строку · ПКМ — меню.`;
@@ -640,6 +641,7 @@ const ACTIONS = {
     const r = await act('/api/drivers/open', { key: d.key, kind: b.dataset.kind }); if (r) toast('Открываю: ' + r.label);
   },
   pweb: async () => { const p = targets()[0] || S.programs.find(x => x.key === U.programs.anchor); if (!p) return toast('Выберите программу в таблице'); const r = await act('/api/programs/web', { key: p.key }); if (r) toast('Открываю поиск установщика'); },
+  pdl: async () => { const p = targets()[0] || S.programs.find(x => x.key === U.programs.anchor); if (!p) return toast('Выберите программу в таблице'); const r = await act('/api/programs/open_download', { key: p.key }); if (r) toast('Открываю папку с установщиком'); },
   pretry: () => { const keys = [...U.programs.sel]; if (keys.length) act('/api/programs/clear_failed', { keys }).then(() => toast('Пометка снята — программа снова попадёт в «Обновить все»')); },
   rec: () => { const skip = S.settings.drivers.skip_high_risk, l = S.drivers.filter(d => d.updatable && !(skip && d.risk === 'high')); l.length ? updateDrivers(l) : toast('Нет рекомендуемых обновлений. Критичные (красные) отмечайте вручную.'); },
   rb: () => (tab === 'programs' ? rollbackProgram() : rollbackDriver()), pin: pinSelected, web: vendor, bak: () => act('/api/drivers/backup_all'),

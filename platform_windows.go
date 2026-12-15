@@ -318,3 +318,20 @@ func policyDriversBlocked() bool {
 	defer syscall.RegCloseKey(h)
 	return regValue(h, "ExcludeWUDriversInQualityUpdate") == "1"
 }
+
+// windowsBuild читает номер сборки Windows из реестра (0 — не удалось).
+func windowsBuild() int {
+	h, err := regOpen(hkeyLocalMachine, `SOFTWARE\Microsoft\Windows NT\CurrentVersion`, 0)
+	if err != nil {
+		return 0
+	}
+	defer syscall.RegCloseKey(h)
+	n := 0
+	for _, c := range regValue(h, "CurrentBuildNumber") {
+		if c < '0' || c > '9' {
+			return 0
+		}
+		n = n*10 + int(c-'0')
+	}
+	return n
+}
