@@ -110,65 +110,6 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /api/scan/drivers", g(s.run(func(r *http.Request) error { return s.app.startScanDrivers() })))
 	m.HandleFunc("POST /api/stop", g(func(w http.ResponseWriter, r *http.Request) { okJSON(w, map[string]any{"stopped": s.app.stop()}) }))
 	m.HandleFunc("POST /api/programs/precheck", g(s.precheck))
-	m.HandleFunc("GET /api/plan", g(func(w http.ResponseWriter, r *http.Request) {
-		okJSON(w, map[string]any{"items": s.app.updatePlan()})
-	}))
-	m.HandleFunc("POST /api/plan", g(func(w http.ResponseWriter, r *http.Request) {
-		var req struct {
-			Choices []PlanChoice `json:"choices"`
-		}
-		if !readBody(r, &req) {
-			fail(w, 400, "bad request")
-			return
-		}
-		if err := s.app.startPlan(req.Choices); err != nil {
-			fail(w, 409, err.Error())
-			return
-		}
-		okJSON(w, nil)
-	}))
-	m.HandleFunc("POST /api/snapshots", g(s.run(func(r *http.Request) error { return s.app.startSnapshot() })))
-	m.HandleFunc("GET /api/snapshots", g(func(w http.ResponseWriter, r *http.Request) {
-		s.app.mu.Lock()
-		defer s.app.mu.Unlock()
-		ss := s.app.set.Snapshots
-		if from, to := r.URL.Query().Get("from"), r.URL.Query().Get("to"); from != "" && to != "" {
-			var a, b *StateSnapshot
-			for i := range ss {
-				if ss[i].ID == from {
-					a = &ss[i]
-				}
-				if ss[i].ID == to {
-					b = &ss[i]
-				}
-			}
-			if a == nil || b == nil {
-				fail(w, 404, "Снимок не найден")
-				return
-			}
-			okJSON(w, map[string]any{"changes": diffStates(a.Items, b.Items)})
-			return
-		}
-		type summary struct {
-			ID    string `json:"id"`
-			Time  string `json:"time"`
-			Label string `json:"label"`
-			Count int    `json:"count"`
-		}
-		list := []summary{}
-		for i := len(ss) - 1; i >= 0; i-- {
-			x := ss[i]
-			list = append(list, summary{x.ID, x.Time, x.Label, len(x.Items)})
-		}
-		okJSON(w, map[string]any{"snapshots": list})
-	}))
-	m.HandleFunc("POST /api/history/verify", g(s.run(func(r *http.Request) error {
-		var req keysReq
-		if !readBody(r, &req) {
-			return fmt.Errorf("bad request")
-		}
-		return s.app.startVerification(req.Index)
-	})))
 	m.HandleFunc("POST /api/programs/update", g(s.programsUpdate))
 	m.HandleFunc("POST /api/programs/rollback", g(s.programsRollback))
 	m.HandleFunc("GET /api/programs/versions", g(s.versions))

@@ -42,27 +42,23 @@ type Pin struct {
 }
 
 type HistEntry struct {
-	Time         string            `json:"time"`
-	Name         string            `json:"name"`
-	ID           string            `json:"id"`
-	Source       string            `json:"source"`
-	Action       string            `json:"action"` // update | rollback
-	From         string            `json:"from"`
-	To           string            `json:"to"`
-	OK           bool              `json:"ok"`
-	Kind         string            `json:"kind"` // program | driver
-	JID          string            `json:"jid"`
-	Log          []string          `json:"log"`
-	Extra        map[string]string `json:"extra,omitempty"`
-	Verification string            `json:"verification,omitempty"`
-	Observed     string            `json:"observed,omitempty"`
-	Reboot       bool              `json:"reboot,omitempty"`
+	Time   string            `json:"time"`
+	Name   string            `json:"name"`
+	ID     string            `json:"id"`
+	Source string            `json:"source"`
+	Action string            `json:"action"` // update | rollback
+	From   string            `json:"from"`
+	To     string            `json:"to"`
+	OK     bool              `json:"ok"`
+	Kind   string            `json:"kind"` // program | driver
+	JID    string            `json:"jid"`
+	Log    []string          `json:"log"`
+	Extra  map[string]string `json:"extra,omitempty"`
 }
 
 // Settings хранится в settings.json рядом с программой (портативный режим).
 // Имена полей совместимы с файлом предыдущей (Python) версии.
 type Settings struct {
-	Snapshots         []StateSnapshot    `json:"snapshots,omitempty"`
 	CloseMode         string             `json:"close_mode"` // ask | auto | never
 	Sources           map[string]bool    `json:"sources"`
 	Drivers           DriverOpts         `json:"drivers"`

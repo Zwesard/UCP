@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-var Version = "1.6.0"
+var Version = "1.5.6"
 
 const AppName = "Update Checker"
 
@@ -354,7 +354,7 @@ func (a *App) addHistory(h HistEntry) {
 
 // applyResult сразу отражает результат в списках (до повторной проверки). Вызывать под a.mu.
 func (a *App) applyResult(h HistEntry) {
-	if !h.OK || (h.Verification != "" && h.Verification != "verified") {
+	if !h.OK {
 		return
 	}
 	if h.Kind == "driver" {
@@ -419,20 +419,17 @@ type DriverView struct {
 }
 
 type HistView struct {
-	Index        int    `json:"index"`
-	Time         string `json:"time"`
-	Name         string `json:"name"`
-	Action       string `json:"action"`
-	Kind         string `json:"kind"`
-	From         string `json:"from"`
-	To           string `json:"to"`
-	OK           bool   `json:"ok"`
-	HasLog       bool   `json:"has_log"`
-	JID          string `json:"jid"`
-	Backup       bool   `json:"backup"`
-	Verification string `json:"verification,omitempty"`
-	Observed     string `json:"observed,omitempty"`
-	Reboot       bool   `json:"reboot,omitempty"`
+	Index  int    `json:"index"`
+	Time   string `json:"time"`
+	Name   string `json:"name"`
+	Action string `json:"action"`
+	Kind   string `json:"kind"`
+	From   string `json:"from"`
+	To     string `json:"to"`
+	OK     bool   `json:"ok"`
+	HasLog bool   `json:"has_log"`
+	JID    string `json:"jid"`
+	Backup bool   `json:"backup"`
 }
 
 func (a *App) snapshot() map[string]any {
@@ -459,7 +456,7 @@ func (a *App) snapshot() map[string]any {
 	}
 	hist := make([]HistView, 0, len(a.set.History))
 	for i, h := range a.set.History {
-		hist = append(hist, HistView{i, h.Time, h.Name, h.Action, h.Kind, h.From, h.To, h.OK, len(h.Log) > 0, h.JID, h.Extra["backup"] != "", h.Verification, h.Observed, h.Reboot})
+		hist = append(hist, HistView{i, h.Time, h.Name, h.Action, h.Kind, h.From, h.To, h.OK, len(h.Log) > 0, h.JID, h.Extra["backup"] != ""})
 	}
 	sort.SliceStable(hist, func(i, j int) bool { return hist[i].Index > hist[j].Index })
 	var task any
