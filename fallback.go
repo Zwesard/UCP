@@ -30,7 +30,7 @@ var (
 	reShowURL  = regexp.MustCompile(`(?im)^\s*(?:Installer Url|URL-адрес установщика|Ссылка на установщик|URL установщика)\s*:\s*(https?://\S+)`)
 	reShowAny  = regexp.MustCompile(`(?i)https?://[^\s"'<>]+\.(?:msi|exe|zip|msix|msixbundle|appx)(?:\?[^\s"'<>]*)?`)
 	reShowSHA  = regexp.MustCompile(`(?im)^\s*(?:Installer SHA256|SHA256 установщика|SHA-256 установщика|Хэш SHA256 установщика)\s*:\s*([0-9a-fA-F]{64})`)
-	reLogErr   = regexp.MustCompile(`(?i)(return value 3|error \d{4}|ошибка|fatal error|returned actual error|installation failed|установка не удалась|product: .+ -- |launchconditions)`)
+	reLogErr   = regexp.MustCompile(`(?i)(return value 3|error \d{4}|ошибка|fatal error|returned actual error|installation failed|установка не удалась)`)
 	reSafeName = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
 )
 
@@ -111,7 +111,7 @@ func decodeLog(b []byte) string {
 	return strings.ToValidUTF8(string(b), "\ufffd")
 }
 
-// diagnoseInstallerLog выписывает до 8 последних строк с ошибками из журнала установщика.
+// diagnoseInstallerLog выписывает до 5 последних строк с ошибками из журнала установщика.
 func diagnoseInstallerLog(p string) []string {
 	if p == "" {
 		return nil
@@ -134,15 +134,8 @@ func diagnoseInstallerLog(p string) []string {
 		seen[l] = true
 		hits = append(hits, trunc(l, 200))
 	}
-	if len(hits) > 8 {
-		hits = hits[len(hits)-8:]
-	}
-	for _, h := range hits {
-		if strings.Contains(strings.ToLower(h), "launchconditions") {
-			// MSI отказался стартовать из-за своего начального условия: причину он пишет строкой «Product: … -- …»
-			hits = append(hits, "не выполнено условие запуска установщика (LaunchConditions): причина — в строке «Product: … -- …» выше или в полном журнале")
-			break
-		}
+	if len(hits) > 5 {
+		hits = hits[len(hits)-5:]
 	}
 	return hits
 }

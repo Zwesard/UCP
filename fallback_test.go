@@ -70,20 +70,14 @@ func TestDiagnoseInstallerLog(t *testing.T) {
 	if got := diagnoseInstallerLog(p8); len(got) != 3 {
 		t.Errorf("UTF-8 BOM: %v", got)
 	}
-	// условие запуска MSI: причина в строке «Product: … -- …»
-	pl := filepath.Join(dir, "launch.log")
-	os.WriteFile(pl, []byte("MSI (s): Product: MobaXterm -- Для установки требуется закрыть MobaXterm.\nAction ended 20:29:51: LaunchConditions. Return value 3.\n"), 0o644)
-	if got := diagnoseInstallerLog(pl); len(got) != 3 || !strings.Contains(got[0], "требуется закрыть") || !strings.Contains(got[2], "LaunchConditions") {
-		t.Errorf("LaunchConditions: %v", got)
-	}
-	// не больше 8 последних строк, дубли убираются
+	// не больше 5 последних строк, дубли убираются
 	var many strings.Builder
 	for i := 0; i < 9; i++ {
 		many.WriteString("Error 100" + string(rune('0'+i)) + " problem\n")
 	}
 	pm := filepath.Join(dir, "many.log")
 	os.WriteFile(pm, []byte(many.String()), 0o644)
-	if got := diagnoseInstallerLog(pm); len(got) != 8 || !strings.Contains(got[7], "1008") {
+	if got := diagnoseInstallerLog(pm); len(got) != 5 || !strings.Contains(got[4], "1008") {
 		t.Errorf("лимит: %v", got)
 	}
 	if diagnoseInstallerLog(filepath.Join(dir, "нет.log")) != nil || diagnoseInstallerLog("") != nil {
