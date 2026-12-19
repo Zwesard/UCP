@@ -31,6 +31,7 @@ const ordKey = x => (x.missing && !x.pinned ? -1 : ORD[eff(x)]);   // устро
 const RISK_ORD = { high: 0, mid: 1, low: 2 };
 const RISK_RU = { high: 'Высокий', mid: 'Средний', low: 'Низкий' };
 const SRC_RU = { winget: 'winget', msstore: 'Microsoft Store', choco: 'Chocolatey', scoop: 'Scoop', '': '—' };
+const VERIFY_RU = { verified: 'Подтверждена', pending: 'Ожидает перезагрузки', mismatch: 'Версия отличается', unknown: 'Не подтверждена' };
 const eff = x => (x.pinned ? 'pinned' : x.status);
 const riskPill = r => `<span class="pill ${r}"><span class="dot"></span>${RISK_RU[r].toUpperCase()}</span>`;
 const fmtBytes = n => !n ? '—' : n > 1 << 30 ? (n / (1 << 30)).toFixed(1) + ' ГБ' : n > 1 << 20 ? Math.round(n / (1 << 20)) + ' МБ' : Math.round(n / 1024) + ' КБ';
@@ -182,7 +183,7 @@ function renderDetails() {
     if (!h) html = '<div class="d-empty">Выберите запись в таблице — её лог откроется в журнале ниже, а ошибка будет подсвечена.</div>';
     else html = `<div class="d-head"><span class="d-title">${esc(h.name)}</span>${h.ok ? '<span class="pill good">УСПЕШНО</span>' : '<span class="pill fail">ОШИБКА</span>'}</div><div class="d-grid">` +
       card('ЗАПИСЬ', kv([['Дата', esc(h.time)], ['Тип', h.kind === 'driver' ? 'Драйвер' : 'Программа'], ['Действие', h.action === 'rollback' ? 'Откат' : 'Обновление']])) +
-      card('ВЕРСИИ', kv([['Было', esc(h.from)], ['Стало', esc(h.to)], ['Результат', h.ok ? 'Выполнено' : 'Завершено с ошибкой']])) +
+      card('ВЕРСИИ', kv([['Было', esc(h.from)], ['Ожидалось', esc(h.to)], ['Проверка', esc(VERIFY_RU[h.verification] || 'Нет данных')], ['Обнаружено', esc(h.observed)], ['Перезагрузка', h.reboot ? 'Требуется' : '—'], ['Результат', h.ok ? 'Установщик завершён' : 'Завершено с ошибкой']])) +
       card('ЛОГ И ОТКАТ', `<div class="advice">${h.has_log ? 'Лог записи открыт в журнале ниже' + (h.ok ? '.' : ' — строка с ошибкой подсвечена.') : 'Для этой записи лог не сохранился.'}` +
         (h.kind === 'driver' && h.action === 'update' && h.ok ? `<br>Резервная копия драйвера: ${h.backup ? 'есть' : 'нет (встроенный драйвер)'}.` : '') +
         (h.ok && h.action === 'update' ? '<br>Кнопка «Откатить» вернёт прежнюю версию.' : '') + '</div>') + '</div>';
@@ -269,9 +270,10 @@ function renderToolbar() {
     l = B('scan', '🔍&nbsp; ПРОВЕРИТЬ', { primary: 1, title: 'Проверить драйверы (Центр обновления Windows, Каталог Майкрософт, устройства без драйвера)' }) + B('upd', '⬆&nbsp; ОБНОВИТЬ ОТМЕЧЕННЫЕ') + B('rec', '⬆⬆&nbsp; РЕКОМЕНДУЕМЫЕ', { title: 'Обновить рекомендуемые (без критичных красных)' }) + '<span class="sep"></span>' +
       B('rb', '↩&nbsp; ОТКАТ…') + B('pin', '📌&nbsp; НЕ ОБНОВЛЯТЬ') + '<span class="sep"></span>' + B('miss', '🔎&nbsp; НЕУСТАНОВЛЕННЫЕ', { title: 'Для неустановленных устройств: перечитать оборудование и найти драйверы' }) + B('web', '🌐&nbsp; САЙТ', { free: 1, title: 'Сайт производителя выбранного устройства' }) +
       B('bak', '💾&nbsp; КОПИЯ', { title: 'Сохранить копию всех драйверов' }) + B('safety', '🛡', { free: 1, title: 'Безопасность и автоматизация драйверов' });
+    l += B('all', 'ПЛАН ОБНОВЛЕНИЙ');
     r += sel('f-view', 'ПОКАЗАТЬ', u.view, [['all', 'Все записи'], ['update', 'Только с обновлениями'], ['missing', 'Без драйвера'], ['pinned', 'Не обновлять'], ['high', 'Критичные (красные)']]);
   } else {
-    l = B('hrb', '↩&nbsp; ОТКАТИТЬ ВЫБРАННОЕ', { primary: 1 }) + B('hlog', '📄&nbsp; ПОКАЗАТЬ ЛОГ', { free: 1 }) + '<span class="sep"></span>' + B('hclear', '🗑&nbsp; ОЧИСТИТЬ ИСТОРИЮ');
+    l = B('hrb', '↩&nbsp; ОТКАТИТЬ ВЫБРАННОЕ', { primary: 1 }) + B('hlog', '📄&nbsp; ПОКАЗАТЬ ЛОГ', { free: 1 }) + B('snapshots', 'СНИМКИ') + B('verify', 'ПРОВЕРИТЬ РЕЗУЛЬТАТ') + '<span class="sep"></span>' + B('hclear', '🗑&nbsp; ОЧИСТИТЬ ИСТОРИЮ');
   }
   $('#toolbar').innerHTML = `<div class="grp">${l}</div><div class="right">${r}</div>`;
   const q = $('#f-q'); q.oninput = () => { u.q = q.value; renderTable(); };
@@ -400,6 +402,61 @@ function modal({ title, body, buttons, wide, onMount }) {
   });
 }
 const listHtml = (arr, f) => '<ul>' + arr.slice(0, 14).map(f).join('') + (arr.length > 14 ? `<li class="muted">…и ещё ${arr.length - 14}</li>` : '') + '</ul>';
+
+async function showUpdatePlan() {
+  let items;
+  try { items = (await api('/api/plan')).items; } catch (e) { return toast(e.message, true); }
+  if (!items.length) return toast('Доступных обновлений нет');
+  const mode = S.settings.close_mode;
+  const rows = items.map((p, i) => {
+    const running = p.processes || [];
+    const close = p.kind === 'program' && running.length && mode !== 'never';
+    const source = SRC_RU[p.source] || p.source;
+    return `<div class="plan-row"><div><b>${esc(p.name)}</b> <span class="muted">· ${p.kind === 'driver' ? 'Драйвер' : 'Программа'}</span><br>
+      <span class="muted">${esc(p.from) || '?'} → </span><span class="avail">${esc(p.to) || '?'}</span> · ${esc(source)}
+      <br><span class="muted">Риск ${p.kind === 'driver' ? esc(RISK_RU[p.risk] || 'неизвестен') : 'не оценён'}</span>
+      ${p.reboot ? '<br><span class="plan-warn">Нужна перезагрузка</span>' : ''}
+      ${p.warning ? '<br><span class="plan-warn">' + esc(p.warning) + '</span>' : ''}
+      ${running.length ? '<br><span class="plan-warn">Запущено · ' + esc(running.join(', ')) + '</span>' : ''}</div>
+      <select class="field plan-action" data-i="${i}" aria-label="Действие">
+        <option value="skip" ${!p.default ? 'selected' : ''}>Пропустить</option>
+        <option value="update" ${p.default && (!close || mode === 'ask') ? 'selected' : ''}>Обновить</option>
+        ${close ? '<option value="close" ' + (p.default && mode === 'auto' ? 'selected' : '') + '>Закрыть и обновить</option>' : ''}
+      </select></div>`;
+  }).join('');
+  const r = await modal({ title: 'План обновлений', wide: 1,
+    body: `<p>Проверьте версии и выберите действие для каждого обновления.</p><div class="note">Закрытие программ может привести к потере несохранённых данных. Критичные драйверы и прошлые неудачные попытки можно включить вручную.</div>${rows}`,
+    buttons: [{ text: 'ОТМЕНА', value: null }, { text: 'ВЫПОЛНИТЬ ПЛАН', primary: 1, collect: o => {
+      const choices = $$('.plan-action', o).filter(e => e.value !== 'skip').map(e => {
+        const p = items[Number(e.dataset.i)]; return { kind: p.kind, key: p.key, close: e.value === 'close' };
+      });
+      return choices.length ? choices : null;
+    } }] });
+  if (r) await act('/api/plan', { choices: r });
+}
+
+async function showSnapshots() {
+  let list;
+  try { list = (await api('/api/snapshots')).snapshots; } catch (e) { return toast(e.message, true); }
+  const options = selected => list.map(s => `<option value="${esc(s.id)}" ${s.id === selected ? 'selected' : ''}>${esc(s.time)} · ${esc(s.label)} (${s.count})</option>`).join('');
+  const body = list.length < 2 ? '<p>Для сравнения нужны два снимка. Создайте снимок текущего состояния.</p>' :
+    `<label>До <select class="field" id="snap-from">${options(list[1].id)}</select></label>
+      <label>После <select class="field" id="snap-to">${options(list[0].id)}</select></label><div id="snap-diff"></div>`;
+  const r = await modal({ title: 'Снимки состояния', wide: 1, body,
+    buttons: [{ text: 'ЗАКРЫТЬ', value: null }, { text: 'СОЗДАТЬ СНИМОК', primary: 1, value: 'capture' }],
+    onMount: o => {
+      if (list.length < 2) return;
+      const load = async () => {
+        const out = $('#snap-diff', o);
+        try {
+          const d = await api('/api/snapshots?from=' + encodeURIComponent($('#snap-from', o).value) + '&to=' + encodeURIComponent($('#snap-to', o).value));
+          out.innerHTML = d.changes.length ? '<ul>' + d.changes.map(c => `<li>${esc(c.name)} · ${esc({ added: 'Добавлено', removed: 'Удалено', changed: 'Изменено' }[c.change])} · ${esc(c.from) || '—'} → ${esc(c.to) || '—'}</li>`).join('') + '</ul>' : '<p>Изменений нет.</p>';
+        } catch (e) { out.textContent = e.message; }
+      };
+      $('#snap-from', o).onchange = load; $('#snap-to', o).onchange = load; load();
+    } });
+  if (r === 'capture') { const result = await act('/api/snapshots'); if (result) toast('Создание снимка запущено'); }
+}
 
 /* ------------------------------------------------------------ действия: программы */
 async function updatePrograms(list) {
@@ -629,10 +686,12 @@ $('#btn-help').onclick = () => modal({ title: 'Справка', body: `<pre>${es
 const ACTIONS = {
   scan: () => act('/api/scan/' + tab),
   upd: () => (tab === 'programs' ? updatePrograms(targets()) : updateDrivers(targets())),
-  all: () => {
-    const l = S.programs.filter(p => p.updatable && !p.failed), skipped = S.programs.filter(p => p.updatable && p.failed).length;
-    if (skipped) toast(`Пропущено программ с прошлой неудачной попыткой: ${skipped}. Отметьте их вручную, если хотите повторить.`);
-    updatePrograms(l);
+  all: showUpdatePlan,
+  snapshots: showSnapshots,
+  verify: () => {
+    const h = S.history.find(x => x.index === U.history.sel);
+    if (!h || !h.ok) return toast('Выберите успешную установку в истории');
+    act('/api/history/verify', { index: h.index });
   },
   miss: async () => { U.drivers.view = 'missing'; renderToolbar(); renderTable(); await act('/api/drivers/rescan_hw'); },
   drescan: () => act('/api/drivers/rescan_hw'),

@@ -124,6 +124,7 @@ func lastHost(lines []string) string {
 
 type outcome struct {
 	OK, Cancelled bool
+	Reboot        bool
 	Reason, Code  string // not_applicable | hang | msi_failed | error
 	InstCode      int    // код выхода самого установщика (например 1603), если winget его показал
 	Path          string // папка со скачанным установщиком (после неудачи обходного пути)
@@ -140,6 +141,9 @@ func judge(res RunResult, jl func(string), lines []string) outcome {
 	case res.OK():
 		jl("   ✔ готово")
 		return outcome{OK: true}
+	case res.Err == nil && !res.Idle && !res.TimedOut && (res.Code == 3010 || res.Code == 1641):
+		jl("   ✔ установка завершена, требуется перезагрузка")
+		return outcome{OK: true, Reboot: true}
 	case res.Idle:
 		msg := "   ⚠ установка прервана: нет активности — вероятно, установщик завис"
 		if h := lastHost(lines); h != "" {
@@ -268,9 +272,10 @@ func (a *App) updateProgram(ctx context.Context, it Program, idle time.Duration,
 	return first
 }
 
-func (a *App) runProgramJobs(ctx context.Context, jobs []ProgJob) {
+func (a *App) runProgramJobs(ctx context.Context, jobs []ProgJob, batch ...bool) bool {
 	idle := a.idleLimit(false)
 	okN, total, cancelled := 0, len(jobs), false
+	reboot := false
 	for n, j := range jobs {
 		if ctx.Err() != nil {
 			a.globalLog("⏹ Остановлено — оставшиеся программы пропущены")
@@ -317,8 +322,18 @@ func (a *App) runProgramJobs(ctx context.Context, jobs []ProgJob) {
 		} else if j.Action == "update" {
 			a.markFailed(it, out.Reason, out.Code, out.Path)
 		}
+		var v Verification
+		if out.OK {
+			v = verifyProgram(it, target, out.Reboot)
+			jl(verificationText(v))
+			reboot = reboot || v.Reboot
+		}
 		a.addHistory(HistEntry{Time: time.Now().Format("02.01.2006 15:04"), Name: it.Name, ID: it.ID, Source: it.Source,
-			Action: j.Action, From: it.Version, To: target, OK: out.OK, Kind: "program", JID: jid, Log: lines})
+			Action: j.Action, From: it.Version, To: target, OK: out.OK, Kind: "program", JID: jid, Log: lines,
+			Verification: v.Status, Observed: v.Observed, Reboot: v.Reboot})
+	}
+	if len(batch) > 0 && batch[0] {
+		return reboot
 	}
 	a.setProgress(total, total, "Завершено")
 	msg := fmt.Sprintf("ЗАВЕРШЕНО — УСПЕШНО %d ИЗ %d", okN, total)
@@ -330,9 +345,13 @@ func (a *App) runProgramJobs(ctx context.Context, jobs []ProgJob) {
 		msg, kind = "ОСТАНОВЛЕНО ПОЛЬЗОВАТЕЛЕМ", "idle"
 	}
 	a.end(kind, msg)
+	if reboot {
+		a.emit(Event{T: "reboot"})
+	}
 	if !cancelled {
 		_ = a.startScanPrograms()
 	}
+	return reboot
 }
 
 func (a *App) pidsFor(p Program) []int {
@@ -365,7 +384,7 @@ func demoPS(lines ...string) []string {
 	return []string{"sh", "-c", "for l in \"$@\"; do echo \"$l\"; sleep 0.3; done", "sh"}
 }
 
-func (a *App) runDriverJobs(ctx context.Context, jobs []DrvJob) {
+func (a *App) runDriverJobs(ctx context.Context, jobs []DrvJob, batch ...bool) bool {
 	a.mu.Lock()
 	opt := a.set.Drivers
 	a.mu.Unlock()
@@ -398,6 +417,7 @@ func (a *App) runDriverJobs(ctx context.Context, jobs []DrvJob) {
 		d := j.Item
 		a.setProgress(n, total, fmt.Sprintf("Драйвер %d/%d: %s", n+1, total, d.Name))
 		ok := false
+		needReboot := false
 		from, to := d.Version, d.Available
 		var extra map[string]string
 		var res RunResult
@@ -409,7 +429,8 @@ func (a *App) runDriverJobs(ctx context.Context, jobs []DrvJob) {
 			}
 			if d.Source == "catalog" {
 				ci := a.installFromCatalog(ctx, d, idle, jl)
-				ok, reboot = ci.OK, reboot || ci.Reboot
+				ok, needReboot = ci.OK, ci.Reboot
+				reboot = reboot || needReboot
 				extra = map[string]string{"device_id": d.DeviceID, "backup": backup, "old_inf": d.Inf, "old_version": d.Version}
 				switch {
 				case ci.Cancelled:
@@ -431,7 +452,7 @@ func (a *App) runDriverJobs(ctx context.Context, jobs []DrvJob) {
 					}
 					res = streamCmd(ctx, cmd, jl, RunOpts{IdleLimit: idle, HardLimit: time.Hour})
 					text := strings.Join(lines, "\n")
-					needReboot := strings.Contains(text, "REBOOT:True")
+					needReboot = strings.Contains(text, "REBOOT:True")
 					reboot = reboot || needReboot
 					ok = res.OK()
 					extra = map[string]string{"device_id": d.DeviceID, "backup": backup, "old_inf": d.Inf, "old_version": d.Version}
@@ -479,8 +500,18 @@ func (a *App) runDriverJobs(ctx context.Context, jobs []DrvJob) {
 		if ok {
 			okN++
 		}
+		var v Verification
+		if ok {
+			v = verifyDriver(d, to, needReboot || (j.Action == "rollback"))
+			jl(verificationText(v))
+			reboot = reboot || v.Reboot
+		}
 		a.addHistory(HistEntry{Time: time.Now().Format("02.01.2006 15:04"), Name: d.Name, ID: d.UID, Source: srcOfDriver(d),
-			Action: j.Action, From: from, To: to, OK: ok, Kind: "driver", JID: jid, Log: lines, Extra: extra})
+			Action: j.Action, From: from, To: to, OK: ok, Kind: "driver", JID: jid, Log: lines, Extra: extra,
+			Verification: v.Status, Observed: v.Observed, Reboot: v.Reboot})
+	}
+	if len(batch) > 0 && batch[0] {
+		return reboot
 	}
 	a.setProgress(total, total, "Завершено")
 	msg, kind := fmt.Sprintf("ЗАВЕРШЕНО — УСПЕШНО %d ИЗ %d", okN, total), "ok"
@@ -497,6 +528,7 @@ func (a *App) runDriverJobs(ctx context.Context, jobs []DrvJob) {
 	if !cancelled {
 		_ = a.startScanDrivers()
 	}
+	return reboot
 }
 
 func orQ(s string) string {
