@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-var Version = "1.6.0"
+var Version = "1.6.1"
 
 const AppName = "Update Checker"
 
