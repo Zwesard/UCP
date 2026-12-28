@@ -20,7 +20,7 @@ function toast(text, bad) {
 }
 
 /* ---------------------------------------------------------------- состояние */
-let S = null, tab = 'programs', prevTask = null, scanTimer = null, prevFailed = new Set();
+let S = null, tab = 'overview', prevTask = null, scanTimer = null, prevFailed = new Set();
 const U = {
   programs: { sort: null, dir: 1, checked: new Set(), sel: new Set(), anchor: null, q: '', view: 'all', src: 'all' },
   drivers: { sort: null, dir: 1, checked: new Set(), sel: new Set(), anchor: null, q: '', view: 'all' },
@@ -93,12 +93,50 @@ const keyOf = x => (tab === 'history' ? String(x.index) : x.key);
 /* ---------------------------------------------------------------- отрисовка */
 function renderAll() {
   if (!S) return;
-  renderHero(); renderTable(); renderDetails(); renderBottom(); updateToolbarState();
+  renderHero();
+  if (tab === 'overview') renderOverview();
+  else { renderTable(); renderDetails(); }
+  renderBottom(); updateToolbarState();
+}
+
+const overviewIcon = kind => {
+  const paths = {
+    programs: '<rect x="3" y="4" width="18" height="14" rx="3"/><path d="M8 21h8M12 18v3"/>',
+    drivers: '<rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4m6-4v4M9 18v4m6-4v4M2 9h4m-4 6h4m12-6h4m-4 6h4"/>',
+    plan: '<path d="M7 3h8l4 4v14H5V3h2Zm7 0v5h5M8 12h8m-8 4h6"/>',
+  };
+  return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[kind]}</svg>`;
+};
+
+function renderOverview() {
+  const P = S.programs, D = S.drivers;
+  const pc = P.filter(x => x.updatable).length, dc = D.filter(x => x.updatable).length;
+  const high = D.filter(x => x.updatable && x.risk === 'high').length;
+  const total = pc + dc, busy = !!S.task;
+  const card = (kind, title, count, available, checked, extra) => `<article class="overview-card">
+    <div class="overview-card-top"><span class="overview-icon ${kind}">${overviewIcon(kind)}</span><span class="overview-count">${count} в списке</span></div>
+    <h2>${title}</h2><div class="overview-number">${available}<span> обновлений</span></div>
+    <p>${extra || 'Доступные версии готовы к просмотру.'}</p>
+    <div class="overview-actions"><button class="neo" data-go="${kind}">Открыть список</button>
+    <button class="text-action" data-scan="${kind}" ${busy ? 'disabled' : ''}>Проверить</button></div>
+    <div class="overview-date">Последняя проверка · ${esc(checked || 'ещё не проводилась')}</div></article>`;
+  const recent = S.history.slice(0, 3);
+  $('#overview-content').innerHTML = `<div class="overview-heading"><div><div class="eyebrow">ПАНЕЛЬ УПРАВЛЕНИЯ</div>
+    <h1>Обзор обновлений</h1><p>Состояние программ и драйверов на этом компьютере.</p></div></div>
+    <section class="overview-feature"><div><div class="eyebrow">ПЛАН ОБНОВЛЕНИЙ</div>
+      <h2>${busy ? 'Выполняется операция' : total ? 'Доступны обновления' : 'Нет доступных обновлений'}</h2>
+      <p>${busy ? esc(S.task.title) : total ? 'Просмотрите версии, источники и риски перед установкой.' : 'Проверьте списки, чтобы найти новые версии.'}</p>
+      <button class="neo primary" data-act="all" ${busy || !total ? 'disabled' : ''}>${overviewIcon('plan')} Составить план</button></div>
+      <div class="feature-total"><strong>${total}</strong><span>доступно</span></div></section>
+    <div class="overview-cards">${card('programs', 'Программы', P.length, pc, S.cache_time, 'Источники и закрепления доступны в списке.')}
+      ${card('drivers', 'Драйверы', D.length, dc, S.drv_cache_time, high ? 'Критичных обновлений · ' + high : 'Критичных обновлений в списке нет.')}</div>
+    <section class="overview-recent"><div class="recent-head"><h2>Последние операции</h2><button class="text-action" data-go="history">Вся история →</button></div>
+      ${recent.length ? recent.map(h => `<div class="recent-row"><span><b>${esc(h.name)}</b><small>${esc(h.time)}</small></span><span class="pill ${h.ok ? 'good' : 'fail'}">${h.ok ? 'Выполнено' : 'Ошибка'}</span></div>`).join('') : '<p>Здесь появятся результаты обновлений.</p>'}</section>`;
 }
 
 function renderHero() {
   const st = S.status, busy = !!S.task;
-  const el = $('#hero-status'); el.textContent = 'СТАТУС: ' + st.text; el.className = 'hero-status ' + (busy ? 'busy' : st.kind);
+  const el = $('#hero-status'); el.textContent = st.text; el.className = 'hero-status ' + (busy ? 'busy' : st.kind);
   const ab = $('#admin-badge'); ab.textContent = S.admin ? 'АДМИНИСТРАТОР' : 'БЕЗ ПРАВ АДМИНИСТРАТОРА'; ab.className = 'badge' + (S.admin ? '' : ' off');
   const w = $('#admin-warn');
   if (!S.admin) { w.classList.remove('hidden'); w.innerHTML = '<span>⚠ Запущено без прав администратора — установщики могут зависать на запросе UAC.</span><button class="neo mini" id="btn-admin">ПЕРЕЗАПУСТИТЬ ОТ АДМИНИСТРАТОРА</button>'; }
@@ -108,7 +146,10 @@ function renderHero() {
   const P = S.programs, D = S.drivers, H = S.history;
   const cnt = a => a.filter(x => x.updatable).length;
   let tiles, meta;
-  if (tab === 'programs') {
+  if (tab === 'overview') {
+    tiles = [];
+    meta = 'Последняя проверка программ · ' + (S.cache_time || '—');
+  } else if (tab === 'programs') {
     tiles = [['Программ', P.length, ''], ['Есть обновления', cnt(P), cnt(P) ? 'hot' : ''], ['Закреплено', P.filter(x => x.pinned).length, 'pin']];
     const man = P.filter(x => x.updatable && x.failed).length;
     meta = `Программ: ${P.length}  ·  обновлений: ${cnt(P)}` + (man ? `  ·  вручную: ${man}` : '') + `  ·  последняя проверка: ${S.cache_time || '—'}`;
@@ -133,6 +174,7 @@ function renderBottom() {
   if (S.task) text = p.text || S.task.title;
   else if (tab === 'programs') { const n = S.programs.filter(x => x.updatable).length; text = n ? `Найдено обновлений: ${n}. Отметьте нужные ☑ и нажмите «Обновить отмеченные».` : 'Обновлений не найдено.'; }
   else if (tab === 'drivers') { const n = S.drivers.filter(x => x.updatable).length, m = S.drivers.filter(x => x.missing).length; text = m ? `Устройств без драйвера: ${m}. Выберите устройство — в описании подсказки по поиску драйвера.` : !S.wu_ok ? 'Центр обновления Windows недоступен — подробности в журнале.' : n ? `Драйверов с обновлениями: ${n}. Критичные (красные) отмечайте вручную.` : 'Обновлений драйверов не найдено.'; }
+  else if (tab === 'overview') text = 'Обзор обновлений';
   else text = 'Выберите запись, чтобы увидеть её лог; «Откатить» вернёт прежнюю версию.';
   $('#bstatus').textContent = text;
 }
@@ -258,6 +300,7 @@ const ADVICE_DEFAULT = 'Обновляйте, если у устройства �
 /* ------------------------------------------------------------ панель кнопок */
 const B = (act, text, o = {}) => `<button class="neo ${o.primary ? 'primary' : ''}" data-act="${act}" ${o.free ? 'data-free="1"' : ''} ${o.title ? `title="${o.title}"` : ''}>${text}</button>`;
 function renderToolbar() {
+  if (tab === 'overview') { $('#toolbar').innerHTML = ''; return; }
   const u = U[tab];
   const search = `<input class="field" id="f-q" style="width:150px" placeholder="🔎  Поиск…" title="Поиск (Ctrl+F)" value="${esc(u.q)}">`;
   const sel = (id, label, val, opts) => `<select class="field" id="${id}" title="${label}">${opts.map(o => `<option value="${o[0]}" ${o[0] === val ? 'selected' : ''}>${o[1]}</option>`).join('')}</select>`;
@@ -289,7 +332,9 @@ function updateToolbarState() {
 
 /* --------------------------------------------------------------- вкладки */
 function setTab(t) {
+  if (!['overview', 'programs', 'drivers', 'history'].includes(t)) return;
   tab = t;
+  document.body.dataset.view = t;
   $$('.tab').forEach(b => b.classList.toggle('active', b.dataset.tab === t));
   renderToolbar();
   if (S) renderAll();
@@ -709,6 +754,10 @@ const ACTIONS = {
   hclear: async () => { if (S.history.length && await modal({ title: 'Очистить историю?', body: '<p>Все записи истории будут удалены.</p>', buttons: [{ text: 'ОТМЕНА', value: null }, { text: 'ОЧИСТИТЬ', danger: 1, value: true }] })) act('/api/history/clear'); },
 };
 document.addEventListener('click', e => {
+  const go = e.target.closest('[data-go]');
+  if (go) { setTab(go.dataset.go); return; }
+  const scan = e.target.closest('[data-scan]');
+  if (scan && !scan.disabled) { const kind = scan.dataset.scan; setTab(kind); act('/api/scan/' + kind); return; }
   const b = e.target.closest('[data-act]'); if (b && !b.disabled) { const f = ACTIONS[b.dataset.act]; f && f(b); }
   if (e.target.id === 'btn-admin') act('/api/restart_admin').then(r => r && toast('Перезапуск от имени администратора…'));
 });
@@ -716,10 +765,10 @@ $('#btn-stop').onclick = () => act('/api/stop');
 $('#btn-export').onclick = () => { const a = document.createElement('a'); a.href = `/api/export.csv?tab=${tab === 'drivers' ? 'drivers' : 'programs'}&t=${TOKEN}`; a.click(); toast('Список сохраняется в папку «Загрузки»'); };
 
 addEventListener('keydown', e => {
-  if (e.key === 'F5') { e.preventDefault(); if (!S.task && tab !== 'history') ACTIONS.scan(); return; }
+  if (e.key === 'F5') { e.preventDefault(); if (S && !S.task && tab !== 'history') { if (tab === 'overview') setTab('programs'); ACTIONS.scan(); } return; }
   const typing = /INPUT|SELECT|TEXTAREA/.test((e.target.tagName || ''));
-  if (e.ctrlKey && e.key.toLowerCase() === 'f') { e.preventDefault(); $('#f-q').focus(); return; }
-  if (typing || tab === 'history' || $('#modal-root').childElementCount) return;
+  if (e.ctrlKey && e.key.toLowerCase() === 'f') { e.preventDefault(); if (tab === 'overview') setTab('programs'); $('#f-q')?.focus(); return; }
+  if (typing || tab === 'overview' || tab === 'history' || $('#modal-root').childElementCount) return;
   if (e.ctrlKey && e.key.toLowerCase() === 'a') { e.preventDefault(); toggleAllChecked(); }
   if (e.key === ' ') { e.preventDefault(); const u = U[tab]; items().filter(x => u.sel.has(x.key) && x.updatable).forEach(x => (u.checked.has(x.key) ? u.checked.delete(x.key) : u.checked.add(x.key))); renderTable(); }
 });

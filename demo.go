@@ -144,6 +144,7 @@ func (a *App) enableDemo() {
 	a.set.CacheTime, a.set.DrvCacheTime = "29.11.2026 10:00", "29.11.2026 10:00"
 	a.mu.Unlock()
 	readInstalledFn = func() map[string]RegApp { return map[string]RegApp{} }
+	listProcessesFn = func(*Diag) []procInfo { return nil }
 	scanDemo = true
 }
 

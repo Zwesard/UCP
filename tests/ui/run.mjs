@@ -1,5 +1,20 @@
 import { withApp, ok, sleep, finish } from './lib.mjs';
 
+console.log('\n== Обзор ==');
+await withApp(async t => {
+  const { page } = t;
+  await sleep(3800);
+  ok('обзор открыт при запуске', await page.$('body[data-view=overview] .overview-card') !== null);
+  ok('две карточки состояния', (await page.$$('.overview-card')).length === 2);
+  await page.click('[data-go=drivers]');
+  ok('переход к драйверам', await page.$('body[data-view=drivers]') !== null);
+  await page.click('[data-tab=overview]');
+  await page.click('#overview [data-act=all]');
+  await page.waitForSelector('.plan-row');
+  ok('план открывается из обзора', await page.$('.plan-row') !== null);
+  ok('нет ошибок JS', t.errs.length === 0, t.errs.join(' | '));
+}, { port: 18800 });
+
 /* ============================================================ 1. каркас, вкладки, разделители */
 console.log('\n== 1. Каркас, вкладки, разделители ==');
 await withApp(async t => {

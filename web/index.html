@@ -10,15 +10,14 @@
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/app.css">
 </head>
-<body>
+<body data-view="overview">
 <div id="app">
 
   <header class="hero glass glow">
     <div class="hero-left">
-      <div class="brand">U P D A T E &nbsp; C H E C K E R</div>
-      <div class="brand-sub">ЦЕНТР ОБНОВЛЕНИЙ ПРОГРАММ И ДРАЙВЕРОВ &nbsp;·&nbsp; ПОРТАТИВНЫЙ РЕЖИМ &nbsp;·&nbsp; v__VERSION__ <span id="admin-badge" class="badge"></span></div>
-      <div class="hero-status" id="hero-status">СТАТУС: ЗАГРУЗКА…</div>
-      <div class="hero-meta" id="hero-meta"></div>
+      <div class="brand-mark" aria-hidden="true"><svg viewBox="0 0 32 32" fill="none"><path d="M25 14a9.5 9.5 0 0 0-16-5l-2 2m0 0V5m0 6h6M7 18a9.5 9.5 0 0 0 16 5l2-2m0 0v6m0-6h-6" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+      <div class="brand-copy"><div class="brand">Update Checker <span class="version-tag">v__VERSION__</span></div>
+      <div class="brand-sub">Центр обновлений <span id="admin-badge" class="badge"></span></div></div>
     </div>
     <div class="hero-right">
       <div class="stats" id="stats"></div>
@@ -29,15 +28,21 @@
       </div>
     </div>
   </header>
+  <div class="status-strip"><div class="hero-status" id="hero-status">Загрузка…</div><div class="hero-meta" id="hero-meta"></div></div>
 
   <div id="admin-warn" class="warn hidden"></div>
 
   <nav class="tabs" id="tabs">
-    <button class="tab active" data-tab="programs">ПРОГРАММЫ</button>
+    <button class="tab active" data-tab="overview">ОБЗОР</button>
+    <button class="tab" data-tab="programs">ПРОГРАММЫ</button>
     <button class="tab" data-tab="drivers">ДРАЙВЕРА</button>
     <span class="tabs-spacer"></span>
     <button class="tab" data-tab="history">ИСТОРИЯ И ОТКАТ</button>
   </nav>
+
+  <section id="overview" class="overview" aria-label="Обзор обновлений">
+    <div id="overview-content" class="overview-content"></div>
+  </section>
 
   <section class="toolbar glass" id="toolbar"></section>
 

@@ -44,7 +44,10 @@ export async function withApp(fn, { port, data, args = [], w = 1320, h = 900 } =
     waitDone: async () => { await t.waitStart(); await page.waitForFunction(() => document.getElementById('btn-stop').classList.contains('hidden') && !document.querySelector('.hero-status.busy'), { timeout: 45000 }); await sleep(400); },
     drag: async (sel, dy) => { const r = await t.rect(sel); await page.mouse.move(r.x, r.y); await page.mouse.down(); await page.mouse.move(r.x, r.y + dy / 2, { steps: 6 }); await page.mouse.move(r.x, r.y + dy, { steps: 6 }); await page.mouse.up(); await sleep(150); },
     api: (p, body) => page.evaluate(async (p, body) => { const r = await fetch(p, { method: body === undefined ? 'GET' : 'POST', headers: { 'X-Token': TOKEN, 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) }); return r.json(); }, p, body),
-    ready: () => sleep(3800),                       // автопроверка при старте (демо)
+    ready: async () => {                          // автопроверка при старте (демо)
+      await sleep(3800);
+      if (await page.$('[data-tab=overview].active')) await page.click('[data-tab=programs]');
+    },
     shot: name => page.screenshot({ path: path.join(os.tmpdir(), name + '.png') }),
   };
   try { return await fn(t); }
