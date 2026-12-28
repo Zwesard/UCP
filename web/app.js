@@ -689,7 +689,7 @@ function openSettings(scrollTo) {
     <div class="set-sec" id="sec-drv"><h5>ДРАЙВЕРЫ: БЕЗОПАСНОСТЬ И АВТОМАТИЗАЦИЯ</h5>
       ${cb('d-rp', 'Создавать точку восстановления перед установкой', d.restore_point)}${cb('d-bk', 'Сохранять копию текущего драйвера (для отката)', d.backup)}
       ${cb('d-hr', '«Обновить рекомендуемые» не трогает критичные (красные)', d.skip_high_risk)}${cb('d-hi', 'Скрывать встроенные драйверы Windows', d.hide_inbox, 0, '(применится при следующей проверке)')}
-      ${cb('d-ss', 'Проверять драйверы при запуске', d.scan_on_start)}${cb('d-cat', 'Искать драйверы также в Каталоге Майкрософт', d.catalog, 0, '(применится при следующей проверке)')}</div>
+      <div class="note">При запуске проверяются программы и драйверы.</div>${cb('d-cat', 'Искать драйверы также в Каталоге Майкрософт', d.catalog, 0, '(применится при следующей проверке)')}</div>
     <div class="note">Данные программы: ${esc(S.data_dir)}</div>`;
   const save = async o => {
     const v = id => $(id, o);
@@ -697,7 +697,7 @@ function openSettings(scrollTo) {
       sources: { winget: v('#s-winget').checked, msstore: v('#s-msstore').checked, choco: v('#s-choco').checked, scoop: v('#s-scoop').checked },
       close_mode: (o.querySelector('input[name=cm]:checked') || {}).value || 'ask',
       idle_seconds: Number(v('#s-idle').value), driver_idle_seconds: Number(v('#s-didle').value),
-      drivers: { restore_point: v('#d-rp').checked, backup: v('#d-bk').checked, skip_high_risk: v('#d-hr').checked, hide_inbox: v('#d-hi').checked, scan_on_start: v('#d-ss').checked, catalog: v('#d-cat').checked },
+      drivers: { restore_point: v('#d-rp').checked, backup: v('#d-bk').checked, skip_high_risk: v('#d-hr').checked, hide_inbox: v('#d-hi').checked, scan_on_start: true, catalog: v('#d-cat').checked },
     });
   };
   modal({

@@ -100,6 +100,7 @@ func main() {
 	srv := NewServer(app, token, ln.Addr().(*net.TCPAddr).Port)
 	httpSrv := &http.Server{Handler: srv.Handler()}
 	go func() { _ = httpSrv.Serve(ln) }()
+	_ = app.startStartupScan() // обе проверки начинаются до открытия интерфейса
 	url := fmt.Sprintf("http://127.0.0.1:%d/", srv.port)
 	if noWindow {
 		fmt.Println("URL:", url)
@@ -109,7 +110,6 @@ func main() {
 		app.mu.Unlock()
 		openWindow(url, ui)
 	}
-	time.AfterFunc(600*time.Millisecond, func() { _ = app.startScanPrograms() }) // проверка при каждом запуске
 
 	// Окно закрыто (нет потока событий и пульса) — выходим, когда нет активных операций.
 	tick := time.NewTicker(2 * time.Second)

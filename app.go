@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-var Version = "1.7.0"
+var Version = "1.7.1"
 
 const AppName = "Update Checker"
 
@@ -46,9 +46,8 @@ type App struct {
 		Done, Total int
 		Text        string
 	}
-	drvAuto bool
-	admin   bool
-	tools   map[string]string
+	admin bool
+	tools map[string]string
 
 	cmu     sync.Mutex
 	clients map[chan Event]struct{}
@@ -194,46 +193,92 @@ func (a *App) countUpdates() (p, d int) {
 	return
 }
 
+// scanProgramList выполняет проверку внутри уже занятой задачи.
+func (a *App) scanProgramList() string {
+	a.globalLog("▶ Проверка обновлений программ…")
+	a.mu.Lock()
+	src := map[string]bool{}
+	for k, v := range a.set.Sources {
+		src[k] = v
+	}
+	a.mu.Unlock()
+	var items []Program
+	if scanDemo {
+		time.Sleep(1200 * time.Millisecond)
+		a.globalLog("   (демо) список не менялся")
+		a.mu.Lock()
+		items = a.programs
+		a.mu.Unlock()
+	} else {
+		items = scanPrograms(src, a.globalLog, NewDiag())
+	}
+	a.mu.Lock()
+	a.programs = items
+	a.set.Cache, a.set.CacheTime = items, time.Now().Format("02.01.2006 15:04")
+	a.save()
+	n, _ := a.countUpdates()
+	a.mu.Unlock()
+	msg := "ГОТОВО — ОБНОВЛЕНИЙ НЕ НАЙДЕНО"
+	if n > 0 {
+		msg = fmt.Sprintf("ГОТОВО — НАЙДЕНО ОБНОВЛЕНИЙ: %d", n)
+	}
+	return msg
+}
+
+// scanDriverList возвращает статус проверки и признак доступности Windows Update.
+func (a *App) scanDriverList() (string, bool) {
+	a.globalLog("▶ Проверка драйверов (Центр обновления Windows и Каталог Майкрософт, до нескольких минут)…")
+	a.mu.Lock()
+	hide := a.set.Drivers.HideInbox
+	var cat *catalogClient
+	if a.set.Drivers.Catalog {
+		cat = newCatalogClient()
+	}
+	a.mu.Unlock()
+	var items []Driver
+	wuOK := true
+	if scanDemo {
+		time.Sleep(1200 * time.Millisecond)
+		a.globalLog("   (демо) список не менялся")
+		a.mu.Lock()
+		items = a.drivers
+		a.mu.Unlock()
+	} else {
+		items, wuOK = scanDrivers(a.globalLog, hide, 420*time.Second, NewDiag(), cat)
+	}
+	a.mu.Lock()
+	a.drivers, a.wuOK = items, wuOK
+	a.set.DrvCache, a.set.DrvCacheTime = items, time.Now().Format("02.01.2006 15:04")
+	a.save()
+	_, n := a.countUpdates()
+	miss := 0
+	for _, d := range a.drivers {
+		if d.Missing { // и те, для которых драйвер уже найден, и те, для которых нет
+			miss++
+		}
+	}
+	a.mu.Unlock()
+	suffix := ""
+	if miss > 0 {
+		suffix = fmt.Sprintf("; БЕЗ ДРАЙВЕРА: %d", miss)
+	}
+	switch {
+	case !wuOK:
+		return "ЦЕНТР ОБНОВЛЕНИЯ WINDOWS НЕДОСТУПЕН — СМ. ЖУРНАЛ" + suffix, false
+	case n > 0:
+		return fmt.Sprintf("ГОТОВО — ОБНОВЛЕНИЙ ДРАЙВЕРОВ: %d%s", n, suffix), true
+	default:
+		return "ГОТОВО — ОБНОВЛЕНИЙ ДРАЙВЕРОВ НЕ НАЙДЕНО" + suffix, true
+	}
+}
+
 func (a *App) startScanPrograms() error {
 	if _, err := a.begin("scan_programs", "Проверка программ…", false); err != nil {
 		return err
 	}
 	a.changed()
 	go func() {
-		a.globalLog("▶ Проверка обновлений программ…")
-		a.mu.Lock()
-		src := map[string]bool{}
-		for k, v := range a.set.Sources {
-			src[k] = v
-		}
-		a.mu.Unlock()
-		var items []Program
-		if scanDemo {
-			time.Sleep(1200 * time.Millisecond)
-			a.globalLog("   (демо) список не менялся")
-			a.mu.Lock()
-			items = a.programs
-			a.mu.Unlock()
-		} else {
-			items = scanPrograms(src, a.globalLog, NewDiag())
-		}
-		a.mu.Lock()
-		a.programs = items
-		a.set.Cache, a.set.CacheTime = items, time.Now().Format("02.01.2006 15:04")
-		a.save()
-		n, _ := a.countUpdates()
-		driversNext := !a.drvAuto && a.set.Drivers.ScanOnStart
-		a.drvAuto = true
-		a.mu.Unlock()
-		msg := "ГОТОВО — ОБНОВЛЕНИЙ НЕ НАЙДЕНО"
-		if n > 0 {
-			msg = fmt.Sprintf("ГОТОВО — НАЙДЕНО ОБНОВЛЕНИЙ: %d", n)
-		}
-		a.end("ok", msg)
-		if driversNext {
-			time.Sleep(300 * time.Millisecond)
-			_ = a.startScanDrivers()
-		}
+		a.end("ok", a.scanProgramList())
 	}()
 	return nil
 }
@@ -244,49 +289,41 @@ func (a *App) startScanDrivers() error {
 	}
 	a.changed()
 	go func() {
-		a.globalLog("▶ Проверка драйверов (Центр обновления Windows и Каталог Майкрософт, до нескольких минут)…")
+		msg, ok := a.scanDriverList()
+		kind := "ok"
+		if !ok {
+			kind = "error"
+		}
+		a.end(kind, msg)
+	}()
+	return nil
+}
+
+// Обе проверки запускаются одной задачей, чтобы между ними нельзя было
+// потерять проверку драйверов из-за другой операции.
+func (a *App) startStartupScan() error {
+	if _, err := a.begin("scan_startup", "Проверка программ и драйверов…", false); err != nil {
+		return err
+	}
+	a.changed()
+	go func() {
+		a.scanProgramList()
 		a.mu.Lock()
-		hide := a.set.Drivers.HideInbox
-		var cat *catalogClient
-		if a.set.Drivers.Catalog {
-			cat = newCatalogClient()
-		}
+		a.status.Text = "ПРОВЕРКА ДРАЙВЕРОВ…"
+		a.prog.Text = "Проверка драйверов…"
 		a.mu.Unlock()
-		var items []Driver
-		wuOK := true
-		if scanDemo {
-			time.Sleep(1200 * time.Millisecond)
-			a.globalLog("   (демо) список не менялся")
-			a.mu.Lock()
-			items = a.drivers
-			a.mu.Unlock()
-		} else {
-			items, wuOK = scanDrivers(a.globalLog, hide, 420*time.Second, NewDiag(), cat)
-		}
+		a.changed()
+		_, ok := a.scanDriverList()
 		a.mu.Lock()
-		a.drivers, a.wuOK = items, wuOK
-		a.set.DrvCache, a.set.DrvCacheTime = items, time.Now().Format("02.01.2006 15:04")
-		a.save()
-		_, n := a.countUpdates()
-		miss := 0
-		for _, d := range a.drivers {
-			if d.Missing { // и те, для которых драйвер уже найден, и те, для которых нет
-				miss++
-			}
-		}
+		p, d := a.countUpdates()
 		a.mu.Unlock()
-		suffix := ""
-		if miss > 0 {
-			suffix = fmt.Sprintf("; БЕЗ ДРАЙВЕРА: %d", miss)
+		kind := "ok"
+		msg := fmt.Sprintf("ПРОВЕРКА ЗАВЕРШЕНА — ПРОГРАММ: %d, ДРАЙВЕРОВ: %d", p, d)
+		if !ok {
+			kind = "error"
+			msg += " · ЦЕНТР ОБНОВЛЕНИЯ WINDOWS НЕДОСТУПЕН"
 		}
-		switch {
-		case !wuOK:
-			a.end("error", "ЦЕНТР ОБНОВЛЕНИЯ WINDOWS НЕДОСТУПЕН — СМ. ЖУРНАЛ"+suffix)
-		case n > 0:
-			a.end("ok", fmt.Sprintf("ГОТОВО — ОБНОВЛЕНИЙ ДРАЙВЕРОВ: %d%s", n, suffix))
-		default:
-			a.end("ok", "ГОТОВО — ОБНОВЛЕНИЙ ДРАЙВЕРОВ НЕ НАЙДЕНО"+suffix)
-		}
+		a.end(kind, msg)
 	}()
 	return nil
 }
